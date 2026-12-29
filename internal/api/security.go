@@ -11,6 +11,7 @@ type SecuritySettings struct {
 	SecondDetector string            `json:"second_detector,omitempty"`
 	DLP            map[string]string `json:"dlp,omitempty"`
 	WebOrigins     *[]string         `json:"web_origins,omitempty"`
+	ReadImages     *bool             `json:"read_images,omitempty"`
 }
 
 func (c *Client) SecuritySettings(ctx context.Context, tenant string) (SecuritySettings, error) {

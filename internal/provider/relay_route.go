@@ -19,6 +19,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/mapdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
@@ -51,6 +52,8 @@ type relayRouteModel struct {
 	BaseURL     types.String               `tfsdk:"base_url"`
 	Credential  types.String               `tfsdk:"credential"`
 	Paused      types.Bool                 `tfsdk:"paused"`
+	Data        types.String               `tfsdk:"data_protection"`
+	Signed      types.Bool                 `tfsdk:"signed"`
 }
 
 type relaySecret struct {
@@ -110,9 +113,16 @@ func (*relayRoute) Schema(_ context.Context, _ resource.SchemaRequest, res *reso
 			"service":     optionalText("The key of an outside service. Relay sends the account that the person connected."),
 			"recipe":      optionalText("The ID of a published recipe. Relay sends the token that the recipe gets for each call."),
 			"permissions": permissionsAttribute(),
-			"base_url":    givenOut("The address that agents call instead of the server."),
-			"credential":  schema.StringAttribute{Computed: true, MarkdownDescription: "Whether the credential can be used now: `ready`, `missing`, `expired` or `other_server`. It is `each` when every organization or person has a secret of their own."},
-			"paused":      schema.BoolAttribute{Computed: true, MarkdownDescription: "Whether the route is paused. Routes are paused in the console, and Terraform leaves that as it is."},
+			"data_protection": schema.StringAttribute{
+				Optional: true, Computed: true,
+				MarkdownDescription: "What happens to sensitive data in the requests: `off` checks nothing, `observe` records what would happen, and `enforce` masks or refuses it. What counts as sensitive is in `dlp` of `authzero_security_settings`. Without it, a new route has `off`, and Terraform leaves the setting of an existing one as it is.",
+				Validators:          []validator.String{stringvalidator.OneOf("off", "observe", "enforce")},
+				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+			},
+			"base_url":   givenOut("The address that agents call instead of the server."),
+			"credential": schema.StringAttribute{Computed: true, MarkdownDescription: "Whether the credential can be used now: `ready`, `missing`, `expired` or `other_server`. It is `each` when every organization or person has a secret of their own."},
+			"paused":     schema.BoolAttribute{Computed: true, MarkdownDescription: "Whether the route is paused. Routes are paused in the console, and Terraform leaves that as it is."},
+			"signed":     schema.BoolAttribute{Computed: true, MarkdownDescription: "Whether Relay signs each call with the signing key of the agent (Web Bot Auth). This is set in the console, and Terraform leaves it as it is."},
 		},
 	}
 }
@@ -201,7 +211,7 @@ func (r *relayRoute) Create(ctx context.Context, req resource.CreateRequest, res
 		return
 	}
 	made, err := r.client.CreateRoute(ctx, plan.Tenant.ValueString(), api.NewRoute{
-		RelaySource: plan.source(), Key: plan.Key.ValueString(), Name: known(plan.Name, plan.Key).ValueString(), Server: plan.Server.ValueString(), Permissions: plan.permissions(),
+		RelaySource: plan.source(), Key: plan.Key.ValueString(), Name: known(plan.Name, plan.Key).ValueString(), Server: plan.Server.ValueString(), Permissions: plan.permissions(), Data: plan.Data.ValueString(),
 	})
 	if api.HasCode(err, "route_exists") {
 		res.Diagnostics.AddAttributeError(path.Root("key"), "The tenant has this route already", "To manage it here, import it with TENANT/KEY.")
@@ -239,7 +249,7 @@ func (r *relayRoute) Update(ctx context.Context, req resource.UpdateRequest, res
 	if res.Diagnostics.HasError() {
 		return
 	}
-	in := api.RouteChanges{Name: changedText(state.Name, known(plan.Name, plan.Key))}
+	in := api.RouteChanges{Name: changedText(state.Name, known(plan.Name, plan.Key)), Data: changedText(state.Data, known(plan.Data, state.Data))}
 	if source := plan.source(); !sameJSON(source, state.source()) {
 		in.RelaySource = source
 	}
@@ -283,7 +293,7 @@ func routeState(tenant types.String, r api.Route) relayRouteModel {
 	out := relayRouteModel{
 		Tenant: tenant, ID: types.StringValue(r.Key), Key: types.StringValue(r.Key), Name: types.StringValue(r.Name), Server: types.StringValue(r.Server),
 		Service: types.StringPointerValue(r.Service), Recipe: types.StringPointerValue(r.Recipe), Permissions: map[string]relayPermission{},
-		BaseURL: types.StringValue(r.BaseURL), Credential: types.StringValue(r.Credential), Paused: types.BoolValue(r.Paused),
+		BaseURL: types.StringValue(r.BaseURL), Credential: types.StringValue(r.Credential), Paused: types.BoolValue(r.Paused), Data: types.StringValue(r.Data), Signed: types.BoolValue(r.Signed),
 	}
 	if s := r.Secret; s != nil {
 		out.Secret = &relaySecret{Collection: types.StringValue(s.Collection), Name: types.StringValue(s.Name), Owner: types.StringValue(s.Owner)}

@@ -51,6 +51,8 @@ type Route struct {
 	Paused      bool              `json:"paused"`
 	Permissions []RelayPermission `json:"permissions"`
 	Clients     []RelayClient     `json:"clients"`
+	Data        string            `json:"data_protection"`
+	Signed      bool              `json:"signed"`
 }
 
 type NewRoute struct {
@@ -60,6 +62,7 @@ type NewRoute struct {
 	Name        string            `json:"name"`
 	Server      string            `json:"server"`
 	Permissions []RelayPermission `json:"permissions"`
+	Data        string            `json:"data_protection,omitempty"`
 }
 
 type RouteChanges struct {
@@ -68,6 +71,7 @@ type RouteChanges struct {
 	Name        *string           `json:"name,omitempty"`
 	Paused      *bool             `json:"paused,omitempty"`
 	Permissions []RelayPermission `json:"permissions,omitempty"`
+	Data        *string           `json:"data_protection,omitempty"`
 }
 
 func (c *Client) CreateRoute(ctx context.Context, tenant string, in NewRoute) (Route, error) {

@@ -32,7 +32,7 @@ func (*relayClient) Metadata(_ context.Context, _ resource.MetadataRequest, res 
 
 func (*relayClient) Schema(_ context.Context, _ resource.SchemaRequest, res *resource.SchemaResponse) {
 	res.Schema = schema.Schema{
-		MarkdownDescription: "An agent that may use a route of Relay, and what it may do there. If the route has Clearance rules, let this resource depend on them with `depends_on`, so that the rules are there first.",
+		MarkdownDescription: "An agent that may use a route of Relay, and what it may do there. If the route has Clearance rules, let this resource depend on them with `depends_on`, so that the rules are there first. Limits are set in the console, and Terraform leaves them as they are.",
 		Attributes: map[string]schema.Attribute{
 			"tenant":    tenantAttribute(),
 			"route":     fixedName("The route: use the `id` of `authzero_relay_route`. A change takes the old route away from the agent."),

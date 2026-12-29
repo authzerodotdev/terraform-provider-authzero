@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
@@ -13,6 +14,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
@@ -35,6 +37,11 @@ var (
 		"email":        "email addresses",
 		"phone":        "phone numbers",
 	}
+	readByModel = map[string]string{
+		"person_name":    "names of people",
+		"postal_address": "postal addresses",
+	}
+	everyDetector = slices.Concat(slices.Collect(maps.Keys(detectors)), slices.Collect(maps.Keys(readByModel)))
 )
 
 type securitySettings struct{ connected }
@@ -48,11 +55,14 @@ type securitySettingsModel struct {
 	SecondDetector types.String `tfsdk:"second_detector"`
 	DLP            types.Object `tfsdk:"dlp"`
 	WebOrigins     types.Set    `tfsdk:"web_origins"`
+	ReadImages     types.Bool   `tfsdk:"read_images"`
 }
 
 func (*securitySettings) Metadata(_ context.Context, _ resource.MetadataRequest, res *resource.MetadataResponse) {
 	res.TypeName = "authzero_security_settings"
 }
+
+const outside = "A model looks for them, and it may belong to an outside AI service that then receives your texts. With `allow` it receives nothing."
 
 func choice(description string, values ...string) schema.StringAttribute {
 	return schema.StringAttribute{
@@ -67,6 +77,9 @@ func (*securitySettings) Schema(_ context.Context, _ resource.SchemaRequest, res
 	for name, what := range detectors {
 		protected[name] = choice("What happens to "+what+": `allow`, `redact` or `block`.", actions...)
 	}
+	for name, what := range readByModel {
+		protected[name] = choice("What happens to "+what+": `allow`, `redact` or `block`. "+outside, actions...)
+	}
 	res.Schema = schema.Schema{
 		MarkdownDescription: "The security settings of a tenant. They always exist, so there is one resource for each tenant. It manages only the settings that the file names. The others stay as they are in the console, and destroying the resource changes nothing.",
 		Attributes: map[string]schema.Attribute{
@@ -77,6 +90,10 @@ func (*securitySettings) Schema(_ context.Context, _ resource.SchemaRequest, res
 			"dlp": schema.SingleNestedAttribute{
 				Optional: true, Computed: true, MarkdownDescription: "Data protection: what happens to each kind of sensitive data. Only the kinds that you name are managed.",
 				Attributes: protected, PlanModifiers: []planmodifier.Object{objectplanmodifier.UseStateForUnknown()},
+			},
+			"read_images": schema.BoolAttribute{
+				Optional: true, Computed: true, PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
+				MarkdownDescription: "Whether images may be checked for sensitive data. A model reads them, and it may belong to an outside AI service that then receives them.",
 			},
 			"web_origins": schema.SetAttribute{
 				ElementType: types.StringType, Optional: true, Computed: true,
@@ -115,7 +132,7 @@ func (s *securitySettings) Update(ctx context.Context, req resource.UpdateReques
 func (s *securitySettings) change(ctx context.Context, config, plan securitySettingsModel, diags *diag.Diagnostics) securitySettingsModel {
 	in := api.SecuritySettings{
 		AttackMode: config.AttackMode.ValueString(), BotProtection: config.BotProtection.ValueString(), SecondDetector: config.SecondDetector.ValueString(),
-		DLP: named(config.DLP),
+		DLP: named(config.DLP), ReadImages: config.ReadImages.ValueBoolPointer(),
 	}
 	if !config.WebOrigins.IsNull() {
 		list := listOf(ctx, config.WebOrigins, diags)
@@ -172,7 +189,7 @@ func named(o types.Object) map[string]string {
 
 func protection(values map[string]attr.Value) types.Object {
 	kinds := map[string]attr.Type{}
-	for name := range detectors {
+	for _, name := range everyDetector {
 		kinds[name] = types.StringType
 	}
 	return types.ObjectValueMust(kinds, values)
@@ -180,8 +197,11 @@ func protection(values map[string]attr.Value) types.Object {
 
 func securityState(tenant types.String, s api.SecuritySettings) securitySettingsModel {
 	actions := map[string]attr.Value{}
-	for name := range detectors {
-		actions[name] = types.StringValue(s.DLP[name])
+	for _, name := range everyDetector {
+		actions[name] = types.StringNull()
+		if action, ok := s.DLP[name]; ok {
+			actions[name] = types.StringValue(action)
+		}
 	}
 	origins := []string{}
 	if s.WebOrigins != nil {
@@ -189,13 +209,14 @@ func securityState(tenant types.String, s api.SecuritySettings) securitySettings
 	}
 	return securitySettingsModel{
 		Tenant: tenant, AttackMode: types.StringValue(s.AttackMode), BotProtection: types.StringValue(s.BotProtection), SecondDetector: types.StringValue(s.SecondDetector),
-		DLP: protection(actions), WebOrigins: setOf(origins),
+		DLP: protection(actions), WebOrigins: setOf(origins), ReadImages: types.BoolPointerValue(s.ReadImages),
 	}
 }
 
 func promised(plan, now securitySettingsModel) securitySettingsModel {
 	now.AttackMode, now.BotProtection = known(plan.AttackMode, now.AttackMode), known(plan.BotProtection, now.BotProtection)
 	now.SecondDetector, now.WebOrigins = known(plan.SecondDetector, now.SecondDetector), known(plan.WebOrigins, now.WebOrigins)
+	now.ReadImages = known(plan.ReadImages, now.ReadImages)
 	actions := maps.Clone(now.DLP.Attributes())
 	for name, v := range plan.DLP.Attributes() {
 		actions[name] = known(v, actions[name])

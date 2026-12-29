@@ -6,7 +6,7 @@ description: >-
 
 # authzero_relay_client
 
-An agent that may use a route of Relay, and what it may do there. If the route has Clearance rules, let this resource depend on them with `depends_on`, so that the rules are there first.
+An agent that may use a route of Relay, and what it may do there. If the route has Clearance rules, let this resource depend on them with `depends_on`, so that the rules are there first. Limits are set in the console, and Terraform leaves them as they are.
 
 ## Example
 

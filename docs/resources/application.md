@@ -32,7 +32,7 @@ resource "authzero_application" "reports" {
 
 - `name` (text) The name that people see when they sign in.
 - `tenant` (text) The name of the tenant, the first part of its built-in address.
-- `token_endpoint_auth_method` (text) How the application proves who it is: `none` for an application on a person's device, which uses PKCE, `private_key_jwt` for a server, or `self_signed_tls_client_auth` for an Envoy. An application with a secret can only be imported, because Terraform would keep the secret in its state. A change replaces the application.
+- `token_endpoint_auth_method` (text) How the application proves who it is: `none` for an application on a person's device, which uses PKCE, `private_key_jwt` for a server, `workload_identity` for a sandbox, which holds no secret and whose platform is set in the console, or `self_signed_tls_client_auth` for an Envoy. An application with a secret can only be imported, because Terraform would keep the secret in its state. A change replaces the application.
 
 ## Optional
 

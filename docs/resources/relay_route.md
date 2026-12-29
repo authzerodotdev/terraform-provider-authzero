@@ -30,6 +30,7 @@ resource "authzero_relay_route" "tracker" {
 
 ## Optional
 
+- `data_protection` (text) What happens to sensitive data in the requests: `off` checks nothing, `observe` records what would happen, and `enforce` masks or refuses it. What counts as sensitive is in `dlp` of `authzero_security_settings`. Without it, a new route has `off`, and Terraform leaves the setting of an existing one as it is.
 - `name` (text) The name that people see. Without it, the name is the key.
 - `permissions` (map of object) What a client can be allowed to do, by name. The default is `read` for `GET` and `HEAD`, and `write` for the other methods, on every path. A permission that a client has cannot go: take it away from the clients and apply first. See [below](#permissions).
 - `recipe` (text) The ID of a published recipe. Relay sends the token that the recipe gets for each call.
@@ -42,6 +43,7 @@ resource "authzero_relay_route" "tracker" {
 - `credential` (text) Whether the credential can be used now: `ready`, `missing`, `expired` or `other_server`. It is `each` when every organization or person has a secret of their own.
 - `id` (text) The same as `key`. Use it in the clients and the rules of the route, so that they are made again when the route is replaced.
 - `paused` (true or false) Whether the route is paused. Routes are paused in the console, and Terraform leaves that as it is.
+- `signed` (true or false) Whether Relay signs each call with the signing key of the agent (Web Bot Auth). This is set in the console, and Terraform leaves it as it is.
 
 <a id="permissions"></a>
 

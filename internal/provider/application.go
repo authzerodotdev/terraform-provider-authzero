@@ -23,7 +23,7 @@ import (
 var (
 	clientID    = regexp.MustCompile(`^[A-Za-z0-9._~-]{1,128}$`)
 	withSecret  = []string{"client_secret_basic", "client_secret_post"}
-	authMethods = append([]string{"none", "private_key_jwt", "self_signed_tls_client_auth"}, withSecret...)
+	authMethods = append([]string{"none", "private_key_jwt", "workload_identity", "self_signed_tls_client_auth"}, withSecret...)
 )
 
 type application struct{ connected }
@@ -61,7 +61,7 @@ func (*application) Schema(_ context.Context, _ resource.SchemaRequest, res *res
 			"grant_types":   grantTypes,
 			"token_endpoint_auth_method": schema.StringAttribute{
 				Required: true,
-				MarkdownDescription: "How the application proves who it is: `none` for an application on a person's device, which uses PKCE, `private_key_jwt` for a server, or `self_signed_tls_client_auth` for an Envoy. " +
+				MarkdownDescription: "How the application proves who it is: `none` for an application on a person's device, which uses PKCE, `private_key_jwt` for a server, `workload_identity` for a sandbox, which holds no secret and whose platform is set in the console, or `self_signed_tls_client_auth` for an Envoy. " +
 					"An application with a secret can only be imported, because Terraform would keep the secret in its state. A change replaces the application.",
 				Validators:    []validator.String{stringvalidator.OneOf(authMethods...)},
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
