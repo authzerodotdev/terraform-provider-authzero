@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+- `authzero_relay_route` and `authzero_clearance_rules`: `methods` can have `WEBSOCKET`. `GET` does not include it, and the permissions of a new route do not have it.
+
 ## 0.2.0
 
 - `authzero_security_settings`: data protection can find names (`person_name`) and postal addresses (`postal_address`) and read images (`read_images`). An installation offers this only when it is connected to an outside AI service.

@@ -125,7 +125,7 @@ func (*clearanceRules) Schema(_ context.Context, _ resource.SchemaRequest, res *
 			"task":   oneOfWith("Whether an agent has to say what it works on: `none`, `any` for every task, or `server` for a task that your server started. The default is `none`.", "none", "none", "any", "server"),
 			"rules": rulesAttribute("The rules, in their order. The default is no rules.", map[string]schema.Attribute{
 				"name":    schema.StringAttribute{Required: true, MarkdownDescription: "The name of the rule, once in the list."},
-				"methods": methodsAttribute("The methods that it is about, such as `POST`."),
+				"methods": methodsAttribute("The methods that it is about, such as `POST`, or `WEBSOCKET` for a WebSocket."),
 				"path":    schema.StringAttribute{Required: true, MarkdownDescription: "The path that it is about. `*` stands for one part, and `/**` at the end for everything below."},
 				"when": schema.ListNestedAttribute{
 					Optional: true, MarkdownDescription: "What the body of the call has to say. All of them have to fit. Without it, the rule is about every call.",

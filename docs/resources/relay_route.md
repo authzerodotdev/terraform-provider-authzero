@@ -32,7 +32,7 @@ resource "authzero_relay_route" "tracker" {
 
 - `data_protection` (text) What happens to sensitive data in the requests: `off` checks nothing, `observe` records what would happen, and `enforce` masks or refuses it. What counts as sensitive is in `dlp` of `authzero_security_settings`. Without it, a new route has `off`, and Terraform leaves the setting of an existing one as it is.
 - `name` (text) The name that people see. Without it, the name is the key.
-- `permissions` (map of object) What a client can be allowed to do, by name. The default is `read` for `GET` and `HEAD`, and `write` for the other methods, on every path. A permission that a client has cannot go: take it away from the clients and apply first. See [below](#permissions).
+- `permissions` (map of object) What a client can be allowed to do, by name. The default is `read` for `GET` and `HEAD`, and `write` for `POST`, `PUT`, `PATCH` and `DELETE`, on every path. A permission that a client has cannot go: take it away from the clients and apply first. See [below](#permissions).
 - `recipe` (text) The ID of a published recipe. Relay sends the token that the recipe gets for each call.
 - `secret` (object) The secret in the Vault that Relay sends. It has to be made for Relay and for this server. See [below](#secret).
 - `service` (text) The key of an outside service. Relay sends the account that the person connected.
@@ -60,7 +60,7 @@ resource "authzero_relay_route" "tracker" {
 
 ### Required
 
-- `methods` (set of text) The methods, such as `GET`.
+- `methods` (set of text) The methods, such as `GET`. `WEBSOCKET` allows a WebSocket, which `GET` does not include.
 - `path` (text) The path below the server. `*` stands for one part, and `/**` at the end for everything below.
 
 <a id="secret"></a>

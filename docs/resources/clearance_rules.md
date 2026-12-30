@@ -51,7 +51,7 @@ resource "authzero_clearance_rules" "tracker" {
 ### Required
 
 - `answer` (text) `refuse` the call, `ask` people, or let the `judge` compare it with the task.
-- `methods` (set of text) The methods that it is about, such as `POST`.
+- `methods` (set of text) The methods that it is about, such as `POST`, or `WEBSOCKET` for a WebSocket.
 - `name` (text) The name of the rule, once in the list.
 - `path` (text) The path that it is about. `*` stands for one part, and `/**` at the end for everything below.
 

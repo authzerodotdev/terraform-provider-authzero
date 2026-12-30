@@ -29,6 +29,7 @@ import (
 var (
 	routeKey     = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
 	relayMethods = []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"}
+	relayKinds   = append(slices.Clone(relayMethods), "WEBSOCKET")
 	secretOwners = []string{"tenant", "organization", "person"}
 
 	ruleType       = types.ObjectType{AttrTypes: map[string]attr.Type{"methods": types.SetType{ElemType: types.StringType}, "path": types.StringType}}
@@ -79,7 +80,7 @@ func (*relayRoute) Metadata(_ context.Context, _ resource.MetadataRequest, res *
 func methodsAttribute(description string) schema.SetAttribute {
 	return schema.SetAttribute{
 		ElementType: types.StringType, Required: true, MarkdownDescription: description,
-		Validators: []validator.Set{setvalidator.SizeAtLeast(1), setvalidator.ValueStringsAre(stringvalidator.OneOf(relayMethods...))},
+		Validators: []validator.Set{setvalidator.SizeAtLeast(1), setvalidator.ValueStringsAre(stringvalidator.OneOf(relayKinds...))},
 	}
 }
 
@@ -130,7 +131,7 @@ func (*relayRoute) Schema(_ context.Context, _ resource.SchemaRequest, res *reso
 func permissionsAttribute() schema.MapNestedAttribute {
 	return schema.MapNestedAttribute{
 		Optional: true, Computed: true, Default: mapdefault.StaticValue(standardPermissions()),
-		MarkdownDescription: "What a client can be allowed to do, by name. The default is `read` for `GET` and `HEAD`, and `write` for the other methods, on every path. A permission that a client has cannot go: take it away from the clients and apply first.",
+		MarkdownDescription: "What a client can be allowed to do, by name. The default is `read` for `GET` and `HEAD`, and `write` for `POST`, `PUT`, `PATCH` and `DELETE`, on every path. A permission that a client has cannot go: take it away from the clients and apply first.",
 		Validators:          []validator.Map{mapvalidator.SizeAtLeast(1)},
 		NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
 			"description": schema.StringAttribute{Required: true, MarkdownDescription: "What it allows, for the people who read it.", Validators: []validator.String{stringvalidator.RegexMatches(trimmed, "must have no spaces around it")}},
@@ -138,7 +139,7 @@ func permissionsAttribute() schema.MapNestedAttribute {
 				Required: true, MarkdownDescription: "The calls that it allows. One of them has to fit.",
 				Validators: []validator.List{listvalidator.SizeAtLeast(1)},
 				NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
-					"methods": methodsAttribute("The methods, such as `GET`."),
+					"methods": methodsAttribute("The methods, such as `GET`. `WEBSOCKET` allows a WebSocket, which `GET` does not include."),
 					"path":    schema.StringAttribute{Required: true, MarkdownDescription: "The path below the server. `*` stands for one part, and `/**` at the end for everything below."},
 				}},
 			},

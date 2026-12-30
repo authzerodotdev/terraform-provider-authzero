@@ -1,3 +1,5 @@
+<a href="https://authzero.dev"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/authzerodotdev/authzerodotdev/main/logo-light.png"><img src="https://raw.githubusercontent.com/authzerodotdev/authzerodotdev/main/logo-dark.png" alt="AuthZero" width="228"></picture></a>
+
 # Terraform provider for AuthZero
 
 Describe the applications, APIs, permissions, roles, organizations, single sign-on connections, own domains, security settings, Vault secrets, Relay routes and Clearance rules of an [AuthZero](https://authzero.dev) tenant in files. It works with Terraform and OpenTofu, version 1.11 or later.
