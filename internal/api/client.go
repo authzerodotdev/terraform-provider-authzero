@@ -38,7 +38,7 @@ type Config struct {
 	UserAgent string
 }
 
-type Client struct {
+type Caller struct {
 	base      string
 	clientID  string
 	key       Key
@@ -53,7 +53,7 @@ type Client struct {
 	token  accessToken
 }
 
-func New(cfg Config) (*Client, error) {
+func New(cfg Config) (*Caller, error) {
 	base, err := baseURL(cfg.URL)
 	if err != nil {
 		return nil, err
@@ -69,7 +69,7 @@ func New(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{
+	return &Caller{
 		base: base, clientID: cfg.ClientID, key: cfg.Key, binding: binding, now: cfg.Now, sleep: cfg.Sleep, userAgent: cfg.UserAgent,
 		http: &http.Client{
 			Transport: cfg.Transport, Timeout: requestTimeout,
@@ -92,7 +92,7 @@ type answer struct {
 	body   []byte
 }
 
-func (c *Client) send(ctx context.Context, build func() (*http.Request, error)) (answer, error) {
+func (c *Caller) send(ctx context.Context, build func() (*http.Request, error)) (answer, error) {
 	for attempt := 1; ; attempt++ {
 		r, err := build()
 		if err != nil {
@@ -117,7 +117,7 @@ func (c *Client) send(ctx context.Context, build func() (*http.Request, error)) 
 	}
 }
 
-func (c *Client) once(r *http.Request) (answer, error) {
+func (c *Caller) once(r *http.Request) (answer, error) {
 	r.Header.Set("User-Agent", c.userAgent)
 	r.Header.Set("Accept", "application/json")
 	res, err := c.http.Do(r)
@@ -135,7 +135,7 @@ func (c *Client) once(r *http.Request) (answer, error) {
 	return answer{res.StatusCode, res.Header, body}, nil
 }
 
-func (c *Client) retryAfter(v string) (time.Duration, bool) {
+func (c *Caller) retryAfter(v string) (time.Duration, bool) {
 	if seconds, err := strconv.Atoi(v); err == nil && seconds >= 0 {
 		return time.Duration(seconds) * time.Second, true
 	}
@@ -147,7 +147,7 @@ func (c *Client) retryAfter(v string) (time.Duration, bool) {
 
 type option func(http.Header)
 
-func (c *Client) call(ctx context.Context, method, path string, in, out any, options ...option) error {
+func (c *Caller) call(ctx context.Context, method, path string, in, out any, options ...option) error {
 	var body []byte
 	if in != nil {
 		var err error
@@ -171,7 +171,7 @@ func (c *Client) call(ctx context.Context, method, path string, in, out any, opt
 	return nil
 }
 
-func (c *Client) authorized(ctx context.Context, method, address string, body []byte, options []option) (answer, error) {
+func (c *Caller) authorized(ctx context.Context, method, address string, body []byte, options []option) (answer, error) {
 	refused := ""
 	for {
 		token, err := c.access(ctx, refused)
@@ -195,7 +195,7 @@ func (c *Client) authorized(ctx context.Context, method, address string, body []
 	}
 }
 
-func (c *Client) request(ctx context.Context, method, address, token string, body []byte) (*http.Request, error) {
+func (c *Caller) request(ctx context.Context, method, address, token string, body []byte) (*http.Request, error) {
 	proof, err := c.proof(method, address, token)
 	if err != nil {
 		return nil, err

@@ -32,7 +32,7 @@ type ssoConnection struct{ connected }
 func newSSOConnection() resource.Resource { return &ssoConnection{} }
 
 type ssoConnectionModel struct {
-	Tenant            types.String `tfsdk:"tenant"`
+	Application       types.String `tfsdk:"application"`
 	ID                types.String `tfsdk:"id"`
 	Name              types.String `tfsdk:"name"`
 	Protocol          types.String `tfsdk:"protocol"`
@@ -42,7 +42,7 @@ type ssoConnectionModel struct {
 	SecretVersion     types.String `tfsdk:"client_secret_version"`
 	MetadataURL       types.String `tfsdk:"metadata_url"`
 	Metadata          types.String `tfsdk:"metadata"`
-	OrganizationID    types.String `tfsdk:"organization_id"`
+	TenantID          types.String `tfsdk:"tenant_id"`
 	Domains           types.Set    `tfsdk:"domains"`
 	Required          types.Bool   `tfsdk:"required"`
 	CreateUsers       types.Bool   `tfsdk:"create_users"`
@@ -62,7 +62,7 @@ func flag(standard bool, description string) schema.BoolAttribute {
 }
 
 func (*ssoConnection) Schema(_ context.Context, _ resource.SchemaRequest, res *resource.SchemaResponse) {
-	domains := listAttribute("The email domains of the company, such as `example.com`. A domain belongs to one connection. Each one has to be proven with the record in `domain_records`, except in a development tenant.")
+	domains := listAttribute("The email domains of the company, such as `example.com`. A domain belongs to one connection. Each one has to be proven with the record in `domain_records`, except in a development application.")
 	domains.Validators = []validator.Set{setvalidator.ValueStringsAre(canonicalDomain{})}
 	clientID := optionalText("The client ID that the provider gave out. OpenID Connect only. After a change AuthZero matches people by their address again.")
 	clientID.Validators = append(clientID.Validators, stringvalidator.RegexMatches(trimmed, "must have no spaces around it"))
@@ -70,8 +70,8 @@ func (*ssoConnection) Schema(_ context.Context, _ resource.SchemaRequest, res *r
 		MarkdownDescription: "A connection through which the people of a company sign in with the provider of that company, with OpenID Connect or SAML. " +
 			"User sync is turned on in the console, because its token is shown only once and Terraform would keep it in its state.",
 		Attributes: map[string]schema.Attribute{
-			"tenant": tenantAttribute(),
-			"id":     givenOut("The ID that AuthZero chose."),
+			"application": applicationAttribute(),
+			"id":          givenOut("The ID that AuthZero chose."),
 			"name": schema.StringAttribute{
 				Required: true, MarkdownDescription: "The name that people see on the sign-in page.",
 				Validators: []validator.String{stringvalidator.UTF8LengthBetween(1, 60), stringvalidator.RegexMatches(trimmed, "must have no spaces around it")},
@@ -95,11 +95,11 @@ func (*ssoConnection) Schema(_ context.Context, _ resource.SchemaRequest, res *r
 			"client_secret_version": optionalText("Any text, such as `1`. Change it to send a new `client_secret`, because Terraform cannot see that the secret itself changed."),
 			"metadata_url":          optionalText("The address of the metadata of the provider. SAML only. AuthZero reads new certificates from there."),
 			"metadata":              optionalText("The metadata of the provider as XML, if it has no address. SAML only."),
-			"organization_id":       optionalText("The ID of the organization that people join when they sign in for the first time."),
+			"tenant_id":             optionalText("The ID of the tenant that people join when they sign in for the first time."),
 			"domains":               domains,
 			"required":              flag(false, "Whether people with an address in a proven domain can sign in only through this connection. The default is `false`."),
 			"create_users":          flag(true, "Whether a person who is new becomes a user at the first sign-in. The default is `true`."),
-			"accepts_assertions":    flag(false, "Whether applications get access tokens for people of this provider with an identity assertion that it signed (ID-JAG). OpenID Connect only. The default is `false`."),
+			"accepts_assertions":    flag(false, "Whether clients get access tokens for people of this provider with an identity assertion that it signed (ID-JAG). OpenID Connect only. The default is `false`."),
 			"redirect_uri":          givenOut("Register this address at the provider. SAML calls it assertion consumer service."),
 			"entity_id":             givenOut("The entity ID of AuthZero for the provider, and the address of its metadata. SAML only."),
 			"domain_records": schema.MapNestedAttribute{
@@ -166,9 +166,7 @@ func (*ssoConnection) ModifyPlan(ctx context.Context, req resource.ModifyPlanReq
 		plan.follow(state, &res.Diagnostics)
 	}
 	res.Diagnostics.Append(res.Plan.Set(ctx, plan)...)
-	if !req.State.Raw.IsNull() {
-		nothingNew(ctx, resource.ModifyPlanRequest{Plan: res.Plan, State: req.State}, res)
-	}
+	nothingNew(req, res, "state")
 }
 
 func (m *ssoConnectionModel) follow(before ssoConnectionModel, diags *diag.Diagnostics) {
@@ -228,7 +226,7 @@ func (s *ssoConnection) Create(ctx context.Context, req resource.CreateRequest, 
 	domains := listOf(ctx, plan.Domains, &res.Diagnostics)
 	in := api.ConnectionChanges{
 		Name: plan.Name.ValueStringPointer(), Protocol: plan.Protocol.ValueStringPointer(), ClientID: plan.ClientID.ValueStringPointer(), ClientSecret: config.ClientSecret.ValueStringPointer(),
-		MetadataURL: plan.MetadataURL.ValueStringPointer(), Metadata: plan.Metadata.ValueStringPointer(), OrganizationID: plan.OrganizationID.ValueStringPointer(), Domains: &domains,
+		MetadataURL: plan.MetadataURL.ValueStringPointer(), Metadata: plan.Metadata.ValueStringPointer(), TenantID: plan.TenantID.ValueStringPointer(), Domains: &domains,
 		Required: plan.Required.ValueBoolPointer(), CreateUsers: plan.CreateUsers.ValueBoolPointer(), AcceptsAssertions: plan.AcceptsAssertions.ValueBoolPointer(),
 	}
 	if !plan.Issuer.IsUnknown() {
@@ -237,7 +235,7 @@ func (s *ssoConnection) Create(ctx context.Context, req resource.CreateRequest, 
 	if res.Diagnostics.HasError() {
 		return
 	}
-	made, err := s.client.CreateConnection(ctx, plan.Tenant.ValueString(), in)
+	made, err := s.client.CreateConnection(ctx, plan.Application.ValueString(), in)
 	if err != nil {
 		res.Diagnostics.AddError(failed, err.Error())
 		return
@@ -251,7 +249,7 @@ func (s *ssoConnection) Read(ctx context.Context, req resource.ReadRequest, res 
 	if res.Diagnostics.HasError() {
 		return
 	}
-	now, found, err := s.client.Connection(ctx, state.Tenant.ValueString(), state.ID.ValueString())
+	now, found, err := s.client.Connection(ctx, state.Application.ValueString(), state.ID.ValueString())
 	switch {
 	case err != nil:
 		res.Diagnostics.AddError(failed, err.Error())
@@ -275,7 +273,7 @@ func (s *ssoConnection) Update(ctx context.Context, req resource.UpdateRequest, 
 	res.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	needsSecret(plan.SecretVersion, state.SecretVersion, config.ClientSecret, &res.Diagnostics)
 	in := api.ConnectionChanges{
-		Name: changedText(state.Name, plan.Name), ClientID: changedOrCleared(state.ClientID, plan.ClientID), OrganizationID: changedOrCleared(state.OrganizationID, plan.OrganizationID),
+		Name: changedText(state.Name, plan.Name), ClientID: changedOrCleared(state.ClientID, plan.ClientID), TenantID: changedOrCleared(state.TenantID, plan.TenantID),
 		MetadataURL: changedText(state.MetadataURL, plan.MetadataURL), Metadata: changedText(state.Metadata, plan.Metadata), Domains: changedList(ctx, state.Domains, plan.Domains, &res.Diagnostics),
 		Required: changedFlag(state.Required, plan.Required), CreateUsers: changedFlag(state.CreateUsers, plan.CreateUsers), AcceptsAssertions: changedFlag(state.AcceptsAssertions, plan.AcceptsAssertions),
 	}
@@ -289,7 +287,7 @@ func (s *ssoConnection) Update(ctx context.Context, req resource.UpdateRequest, 
 	if res.Diagnostics.HasError() {
 		return
 	}
-	now, err := s.client.ChangeConnection(ctx, plan.Tenant.ValueString(), plan.ID.ValueString(), in)
+	now, err := s.client.ChangeConnection(ctx, plan.Application.ValueString(), plan.ID.ValueString(), in)
 	if err != nil {
 		res.Diagnostics.AddError(failed, err.Error())
 		return
@@ -305,13 +303,13 @@ func (s *ssoConnection) Delete(ctx context.Context, req resource.DeleteRequest, 
 	if res.Diagnostics.HasError() {
 		return
 	}
-	if err := s.client.DeleteConnection(ctx, state.Tenant.ValueString(), state.ID.ValueString()); err != nil {
+	if err := s.client.DeleteConnection(ctx, state.Application.ValueString(), state.ID.ValueString()); err != nil {
 		res.Diagnostics.AddError(failed, err.Error())
 	}
 }
 
 func (*ssoConnection) ImportState(ctx context.Context, req resource.ImportStateRequest, res *resource.ImportStateResponse) {
-	importInto(ctx, "id", "TENANT/ID", uuid, req, res)
+	importInto(ctx, "id", "APPLICATION/ID", uuid, req, res)
 }
 
 func (m ssoConnectionModel) now(c api.Connection) ssoConnectionModel {
@@ -321,8 +319,8 @@ func (m ssoConnectionModel) now(c api.Connection) ssoConnectionModel {
 		records[d.Domain] = types.ObjectValueMust(recordTypes, map[string]attr.Value{"record_name": types.StringValue(d.RecordName), "record_value": types.StringValue(d.RecordValue)})
 	}
 	return ssoConnectionModel{
-		Tenant: m.Tenant, ID: types.StringValue(c.ID), Name: types.StringValue(c.Name), Protocol: types.StringValue(c.Protocol), Issuer: issuer{textOrNull(c.Issuer)},
-		ClientID: textOrNull(c.ClientID), SecretVersion: m.SecretVersion, MetadataURL: textOrNull(c.MetadataURL), Metadata: m.Metadata, OrganizationID: textOrNull(c.OrganizationID),
+		Application: m.Application, ID: types.StringValue(c.ID), Name: types.StringValue(c.Name), Protocol: types.StringValue(c.Protocol), Issuer: issuer{textOrNull(c.Issuer)},
+		ClientID: textOrNull(c.ClientID), SecretVersion: m.SecretVersion, MetadataURL: textOrNull(c.MetadataURL), Metadata: m.Metadata, TenantID: textOrNull(c.TenantID),
 		Domains: setOf(domains), Required: types.BoolValue(c.Required), CreateUsers: types.BoolValue(c.CreateUsers), AcceptsAssertions: types.BoolValue(c.AcceptsAssertions),
 		RedirectURI: types.StringValue(c.RedirectURI), EntityID: textOrNull(c.EntityID), DomainRecords: types.MapValueMust(types.ObjectType{AttrTypes: recordTypes}, records), State: types.StringValue(c.State),
 	}

@@ -1,11 +1,13 @@
 package api
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 )
 
 type Problem struct {
@@ -13,14 +15,20 @@ type Problem struct {
 	Code   string `json:"code"`
 	Title  string `json:"title"`
 	Detail string `json:"detail"`
+
+	Problems []ToolProblem `json:"problems"`
+}
+
+func Joined(all []ToolProblem) string {
+	out := make([]string, len(all))
+	for i, one := range all {
+		out[i] = one.At + ": " + one.Message
+	}
+	return strings.Join(out, "; ")
 }
 
 func (p *Problem) Error() string {
-	text := p.Detail
-	if text == "" {
-		text = p.Title
-	}
-	return fmt.Sprintf("AuthZero answered %d %s: %s", p.Status, p.Code, text)
+	return fmt.Sprintf("AuthZero answered %d %s: %s", p.Status, p.Code, cmp.Or(p.Detail, Joined(p.Problems), p.Title))
 }
 
 func problem(status int, body []byte) *Problem {

@@ -1,0 +1,28 @@
+openapi: 3.1.0
+info:
+  title: Issue tracker
+  version: "1"
+servers:
+  - url: https://api.example.com
+paths:
+  /issues/{number}:
+    get:
+      operationId: getIssue
+      summary: Look up an issue
+      parameters:
+        - name: number
+          in: path
+          required: true
+          description: The number of the issue
+          schema: { type: string }
+      responses:
+        "200":
+          description: The issue
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [title, state]
+                properties:
+                  title: { type: string, description: What it is about }
+                  state: { type: string, description: Whether it is open or closed }

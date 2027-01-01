@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 )
@@ -12,16 +13,41 @@ type SecuritySettings struct {
 	DLP            map[string]string `json:"dlp,omitempty"`
 	WebOrigins     *[]string         `json:"web_origins,omitempty"`
 	ReadImages     *bool             `json:"read_images,omitempty"`
+	ReadFiles      *bool             `json:"read_files,omitempty"`
+	UnreadFiles    map[string]string `json:"unread_files,omitempty"`
 }
 
-func (c *Client) SecuritySettings(ctx context.Context, tenant string) (SecuritySettings, error) {
+func (c *Caller) SecuritySettings(ctx context.Context, application string) (SecuritySettings, error) {
 	var out SecuritySettings
-	err := c.inTenant(ctx, http.MethodGet, tenant, "/security/settings", nil, &out)
+	err := c.inApplication(ctx, http.MethodGet, application, "/security/settings", nil, &out)
 	return out, err
 }
 
-func (c *Client) ChangeSecuritySettings(ctx context.Context, tenant string, in SecuritySettings) (SecuritySettings, error) {
+func (c *Caller) ChangeSecuritySettings(ctx context.Context, application string, in SecuritySettings) (SecuritySettings, error) {
 	var out SecuritySettings
-	err := c.inTenant(ctx, http.MethodPatch, tenant, "/security/settings", in, &out)
+	err := c.inApplication(ctx, http.MethodPatch, application, "/security/settings", in, &out)
+	return out, err
+}
+
+type AuditLog struct {
+	RetentionDays     int64 `json:"retention_days"`
+	NextRetentionDays int64 `json:"next_retention_days,omitempty"`
+}
+
+func (l AuditLog) Wanted() int64 { return cmp.Or(l.NextRetentionDays, l.RetentionDays) }
+
+type AuditLogChanges struct {
+	RetentionDays int64 `json:"retention_days"`
+}
+
+func (c *Caller) AuditLog(ctx context.Context, application string) (AuditLog, error) {
+	var out AuditLog
+	err := c.inApplication(ctx, http.MethodGet, application, "/security/audit-log", nil, &out)
+	return out, err
+}
+
+func (c *Caller) ChangeAuditLog(ctx context.Context, application string, in AuditLogChanges) (AuditLog, error) {
+	var out AuditLog
+	err := c.inApplication(ctx, http.MethodPatch, application, "/security/audit-log", in, &out)
 	return out, err
 }

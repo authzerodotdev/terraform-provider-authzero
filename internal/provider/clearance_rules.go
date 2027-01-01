@@ -34,10 +34,10 @@ type clearanceRules struct{ connected }
 func newClearanceRules() resource.Resource { return &clearanceRules{} }
 
 type clearanceRulesModel struct {
-	Tenant types.String    `tfsdk:"tenant"`
-	Route  types.String    `tfsdk:"route"`
-	Task   types.String    `tfsdk:"task"`
-	Rules  []clearanceRule `tfsdk:"rules"`
+	Application types.String    `tfsdk:"application"`
+	Route       types.String    `tfsdk:"route"`
+	Task        types.String    `tfsdk:"task"`
+	Rules       []clearanceRule `tfsdk:"rules"`
 }
 
 type clearanceRule struct {
@@ -63,11 +63,11 @@ type clearanceJudge struct {
 }
 
 type clearanceQuestion struct {
-	Person         types.Bool   `tfsdk:"person"`
-	OrganizationID types.String `tfsdk:"organization_id"`
-	Role           types.String `tfsdk:"role"`
-	Passkey        types.Bool   `tfsdk:"passkey"`
-	ExpiresIn      types.Int64  `tfsdk:"expires_in"`
+	Person    types.Bool   `tfsdk:"person"`
+	TenantID  types.String `tfsdk:"tenant_id"`
+	Role      types.String `tfsdk:"role"`
+	Passkey   types.Bool   `tfsdk:"passkey"`
+	ExpiresIn types.Int64  `tfsdk:"expires_in"`
 }
 
 type clearanceApproval struct {
@@ -93,10 +93,10 @@ func oneOfWith(description, standard string, values ...string) schema.StringAttr
 
 func questionAttributes() map[string]schema.Attribute {
 	return map[string]schema.Attribute{
-		"person":          flag(false, "Whether the person whom the agent works for answers. Give either `person`, or `organization_id` and `role`."),
-		"organization_id": optionalText("The ID of the organization whose people answer."),
-		"role":            optionalText("The role that the people who answer have in the organization."),
-		"passkey":         flag(false, "Whether they have to confirm with a passkey. The default is `false`."),
+		"person":    flag(false, "Whether the person whom the agent works for answers. Give either `person`, or `tenant_id` and `role`."),
+		"tenant_id": optionalText("The ID of the tenant whose people answer."),
+		"role":      optionalText("The role that the people who answer have in the tenant."),
+		"passkey":   flag(false, "Whether they have to confirm with a passkey. The default is `false`."),
 		"expires_in": schema.Int64Attribute{
 			Optional: true, Computed: true, Default: int64default.StaticInt64(askedSeconds),
 			MarkdownDescription: "The seconds after which the question ends without an answer, from 60 to 86400. The default is 600.",
@@ -120,9 +120,9 @@ func (*clearanceRules) Schema(_ context.Context, _ resource.SchemaRequest, res *
 		MarkdownDescription: "What Clearance checks before a call of a route goes out. It manages all the rules of the route. " +
 			"Destroying the resource leaves the rules as they are, so that nothing becomes allowed by accident: to take them away, apply `rules = []` first.",
 		Attributes: map[string]schema.Attribute{
-			"tenant": tenantAttribute(),
-			"route":  fixedName("The route: use the `id` of `authzero_relay_route`."),
-			"task":   oneOfWith("Whether an agent has to say what it works on: `none`, `any` for every task, or `server` for a task that your server started. The default is `none`.", "none", "none", "any", "server"),
+			"application": applicationAttribute(),
+			"route":       fixedName("The route: use the `id` of `authzero_relay_route`."),
+			"task":        oneOfWith("Whether an agent has to say what it works on: `none`, `any` for every task, or `server` for a task that your server started. The default is `none`.", "none", "none", "any", "server"),
 			"rules": rulesAttribute("The rules, in their order. The default is no rules.", map[string]schema.Attribute{
 				"name":    schema.StringAttribute{Required: true, MarkdownDescription: "The name of the rule, once in the list."},
 				"methods": methodsAttribute("The methods that it is about, such as `POST`, or `WEBSOCKET` for a WebSocket."),
@@ -185,17 +185,17 @@ func (m clearanceRulesModel) sent() api.Clearance {
 }
 
 func (q clearanceQuestion) sent() api.Approval {
-	return api.Approval{Person: q.Person.ValueBool(), OrganizationID: q.OrganizationID.ValueString(), Role: q.Role.ValueString(), Passkey: q.Passkey.ValueBool(), ExpiresIn: q.ExpiresIn.ValueInt64()}
+	return api.Approval{Person: q.Person.ValueBool(), TenantID: q.TenantID.ValueString(), Role: q.Role.ValueString(), Passkey: q.Passkey.ValueBool(), ExpiresIn: q.ExpiresIn.ValueInt64()}
 }
 
 func questionOf(a api.Approval) clearanceQuestion {
 	return clearanceQuestion{
-		Person: types.BoolValue(a.Person), OrganizationID: textOrNull(a.OrganizationID), Role: textOrNull(a.Role), Passkey: types.BoolValue(a.Passkey), ExpiresIn: types.Int64Value(a.ExpiresIn),
+		Person: types.BoolValue(a.Person), TenantID: textOrNull(a.TenantID), Role: textOrNull(a.Role), Passkey: types.BoolValue(a.Passkey), ExpiresIn: types.Int64Value(a.ExpiresIn),
 	}
 }
 
-func clearanceState(tenant, route types.String, now api.Clearance) clearanceRulesModel {
-	out := clearanceRulesModel{Tenant: tenant, Route: route, Task: types.StringValue(now.Task), Rules: make([]clearanceRule, len(now.Rules))}
+func clearanceState(application, route types.String, now api.Clearance) clearanceRulesModel {
+	out := clearanceRulesModel{Application: application, Route: route, Task: types.StringValue(now.Task), Rules: make([]clearanceRule, len(now.Rules))}
 	for i, r := range now.Rules {
 		one := clearanceRule{Name: types.StringValue(r.Name), Methods: r.Methods, Path: types.StringValue(r.Path), Answer: types.StringValue(r.Answer), Mode: types.StringValue(r.Mode)}
 		for _, c := range r.When {
@@ -225,16 +225,16 @@ func (c *clearanceRules) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 	in := plan.sent()
-	now, found, err := c.client.Clearance(ctx, plan.Tenant.ValueString(), plan.Route.ValueString())
+	now, found, err := c.client.Clearance(ctx, plan.Application.ValueString(), plan.Route.ValueString())
 	if err != nil {
 		res.Diagnostics.AddError(failed, err.Error())
 		return
 	}
-	if found && (len(now.Rules) > 0 || now.Task != "none") && !sameJSON(clearanceState(plan.Tenant, plan.Route, now).sent(), in) {
-		res.Diagnostics.AddAttributeError(path.Root("route"), "The route has rules already", "To replace them with those of the file, import them with TENANT/ROUTE first.")
+	if found && (len(now.Rules) > 0 || now.Task != "none") && !sameJSON(clearanceState(plan.Application, plan.Route, now).sent(), in) {
+		res.Diagnostics.AddAttributeError(path.Root("route"), "The route has rules already", "To replace them with those of the file, import them with APPLICATION/ROUTE first.")
 		return
 	}
-	if _, err := c.client.SetClearance(ctx, plan.Tenant.ValueString(), plan.Route.ValueString(), in); err != nil {
+	if _, err := c.client.SetClearance(ctx, plan.Application.ValueString(), plan.Route.ValueString(), in); err != nil {
 		res.Diagnostics.AddError(failed, err.Error())
 		return
 	}
@@ -247,14 +247,14 @@ func (c *clearanceRules) Read(ctx context.Context, req resource.ReadRequest, res
 	if res.Diagnostics.HasError() {
 		return
 	}
-	now, found, err := c.client.Clearance(ctx, state.Tenant.ValueString(), state.Route.ValueString())
+	now, found, err := c.client.Clearance(ctx, state.Application.ValueString(), state.Route.ValueString())
 	switch {
 	case err != nil:
 		res.Diagnostics.AddError(failed, err.Error())
 	case !found:
 		res.State.RemoveResource(ctx)
 	default:
-		res.Diagnostics.Append(res.State.Set(ctx, clearanceState(state.Tenant, state.Route, now))...)
+		res.Diagnostics.Append(res.State.Set(ctx, clearanceState(state.Application, state.Route, now))...)
 	}
 }
 
@@ -264,7 +264,7 @@ func (c *clearanceRules) Update(ctx context.Context, req resource.UpdateRequest,
 	if res.Diagnostics.HasError() {
 		return
 	}
-	if _, err := c.client.SetClearance(ctx, plan.Tenant.ValueString(), plan.Route.ValueString(), plan.sent()); err != nil {
+	if _, err := c.client.SetClearance(ctx, plan.Application.ValueString(), plan.Route.ValueString(), plan.sent()); err != nil {
 		res.Diagnostics.AddError(failed, err.Error())
 		return
 	}
@@ -274,7 +274,7 @@ func (c *clearanceRules) Update(ctx context.Context, req resource.UpdateRequest,
 func (*clearanceRules) Delete(context.Context, resource.DeleteRequest, *resource.DeleteResponse) {}
 
 func (*clearanceRules) ImportState(ctx context.Context, req resource.ImportStateRequest, res *resource.ImportStateResponse) {
-	importInto(ctx, "route", "TENANT/ROUTE", routeKey, req, res)
+	importInto(ctx, "route", "APPLICATION/ROUTE", routeKey, req, res)
 }
 
 type soundRules struct{}
@@ -346,12 +346,12 @@ func whoAnswers(rule types.Object) []string {
 	}
 	given := approval.Attributes()
 	person, _ := given["person"].(types.Bool)
-	organization, role := given["organization_id"], given["role"]
-	if person.IsUnknown() || organization.IsUnknown() || role.IsUnknown() {
+	tenant, role := given["tenant_id"], given["role"]
+	if person.IsUnknown() || tenant.IsUnknown() || role.IsUnknown() {
 		return nil
 	}
-	if organization.IsNull() != role.IsNull() || person.ValueBool() != role.IsNull() {
-		return []string{"An approval has either person, or organization_id and role."}
+	if tenant.IsNull() != role.IsNull() || person.ValueBool() != role.IsNull() {
+		return []string{"An approval has either person, or tenant_id and role."}
 	}
 	return nil
 }

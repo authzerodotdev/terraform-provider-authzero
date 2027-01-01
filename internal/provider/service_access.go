@@ -19,10 +19,10 @@ type serviceAccess struct{ connected }
 func newServiceAccess() resource.Resource { return &serviceAccess{} }
 
 type serviceAccessModel struct {
-	Tenant   types.String `tfsdk:"tenant"`
-	ClientID types.String `tfsdk:"client_id"`
-	API      types.String `tfsdk:"api"`
-	Scopes   types.Set    `tfsdk:"scopes"`
+	Application types.String `tfsdk:"application"`
+	ClientID    types.String `tfsdk:"client_id"`
+	API         types.String `tfsdk:"api"`
+	Scopes      types.Set    `tfsdk:"scopes"`
 }
 
 func (*serviceAccess) Metadata(_ context.Context, _ resource.MetadataRequest, res *resource.MetadataResponse) {
@@ -33,9 +33,9 @@ func (*serviceAccess) Schema(_ context.Context, _ resource.SchemaRequest, res *r
 	res.Schema = schema.Schema{
 		MarkdownDescription: "The scopes that a service may ask for at one API by itself, without a person.",
 		Attributes: map[string]schema.Attribute{
-			"tenant":    tenantAttribute(),
-			"client_id": fixedName("The client ID of the application. It needs the grant type `client_credentials`. A change takes the access away from the old application."),
-			"api":       fixedName("The identifier of the API, such as `https://api.example.com`. A change takes the access to the old API away."),
+			"application": applicationAttribute(),
+			"client_id":   fixedName("The client ID of the client. It needs the grant type `client_credentials`. A change takes the access away from the old client."),
+			"api":         fixedName("The identifier of the API, such as `https://api.example.com`. A change takes the access to the old API away."),
 			"scopes": schema.SetAttribute{
 				ElementType: types.StringType, Required: true, MarkdownDescription: "The scopes, at least one. The API must have them.",
 				Validators: []validator.Set{setvalidator.SizeAtLeast(1)},
@@ -51,13 +51,13 @@ func (s *serviceAccess) Create(ctx context.Context, req resource.CreateRequest, 
 	if res.Diagnostics.HasError() {
 		return
 	}
-	_, exists, err := s.client.Access(ctx, plan.Tenant.ValueString(), plan.ClientID.ValueString(), in.API)
+	_, exists, err := s.client.Access(ctx, plan.Application.ValueString(), plan.ClientID.ValueString(), in.API)
 	if err == nil && exists {
-		res.Diagnostics.AddAttributeError(path.Root("api"), "The service has access to this API already", "To manage it here, import it with TENANT/CLIENT_ID/API.")
+		res.Diagnostics.AddAttributeError(path.Root("api"), "The service has access to this API already", "To manage it here, import it with APPLICATION/CLIENT_ID/API.")
 		return
 	}
 	if err == nil {
-		in, err = s.client.SetAccess(ctx, plan.Tenant.ValueString(), plan.ClientID.ValueString(), in)
+		in, err = s.client.SetAccess(ctx, plan.Application.ValueString(), plan.ClientID.ValueString(), in)
 	}
 	if err != nil {
 		res.Diagnostics.AddError(failed, err.Error())
@@ -73,7 +73,7 @@ func (s *serviceAccess) Read(ctx context.Context, req resource.ReadRequest, res 
 	if res.Diagnostics.HasError() {
 		return
 	}
-	now, found, err := s.client.Access(ctx, state.Tenant.ValueString(), state.ClientID.ValueString(), state.API.ValueString())
+	now, found, err := s.client.Access(ctx, state.Application.ValueString(), state.ClientID.ValueString(), state.API.ValueString())
 	switch {
 	case err != nil:
 		res.Diagnostics.AddError(failed, err.Error())
@@ -92,7 +92,7 @@ func (s *serviceAccess) Update(ctx context.Context, req resource.UpdateRequest, 
 	if res.Diagnostics.HasError() {
 		return
 	}
-	now, err := s.client.SetAccess(ctx, plan.Tenant.ValueString(), plan.ClientID.ValueString(), in)
+	now, err := s.client.SetAccess(ctx, plan.Application.ValueString(), plan.ClientID.ValueString(), in)
 	if err != nil {
 		res.Diagnostics.AddError(failed, err.Error())
 		return
@@ -107,13 +107,13 @@ func (s *serviceAccess) Delete(ctx context.Context, req resource.DeleteRequest, 
 	if res.Diagnostics.HasError() {
 		return
 	}
-	if err := s.client.DeleteAccess(ctx, state.Tenant.ValueString(), state.ClientID.ValueString(), state.API.ValueString()); err != nil {
+	if err := s.client.DeleteAccess(ctx, state.Application.ValueString(), state.ClientID.ValueString(), state.API.ValueString()); err != nil {
 		res.Diagnostics.AddError(failed, err.Error())
 	}
 }
 
 func (*serviceAccess) ImportState(ctx context.Context, req resource.ImportStateRequest, res *resource.ImportStateResponse) {
-	const form = "TENANT/CLIENT_ID/API"
+	const form = "APPLICATION/CLIENT_ID/API"
 	named, address, ok := cutLast(req.ID)
 	if !ok {
 		res.Diagnostics.AddError("The import needs "+form, "Got "+req.ID+".")
@@ -124,7 +124,7 @@ func (*serviceAccess) ImportState(ctx context.Context, req resource.ImportStateR
 }
 
 func cutLast(id string) (named, address string, ok bool) {
-	tenant, rest, _ := strings.Cut(id, "/")
+	application, rest, _ := strings.Cut(id, "/")
 	client, address, ok := strings.Cut(rest, "/")
-	return tenant + "/" + client, address, ok && address != ""
+	return application + "/" + client, address, ok && address != ""
 }

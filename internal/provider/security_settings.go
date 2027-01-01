@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"iter"
 	"maps"
 	"net/url"
 	"slices"
@@ -41,6 +42,10 @@ var (
 		"person_name":    "names of people",
 		"postal_address": "postal addresses",
 	}
+	unreadFiles = map[string]string{
+		"partly_read": "a file that was read only in part",
+		"not_read":    "a file that was not read, such as a locked one",
+	}
 	everyDetector = slices.Concat(slices.Collect(maps.Keys(detectors)), slices.Collect(maps.Keys(readByModel)))
 )
 
@@ -49,13 +54,15 @@ type securitySettings struct{ connected }
 func newSecuritySettings() resource.Resource { return &securitySettings{} }
 
 type securitySettingsModel struct {
-	Tenant         types.String `tfsdk:"tenant"`
+	Application    types.String `tfsdk:"application"`
 	AttackMode     types.String `tfsdk:"attack_mode"`
 	BotProtection  types.String `tfsdk:"bot_protection"`
 	SecondDetector types.String `tfsdk:"second_detector"`
 	DLP            types.Object `tfsdk:"dlp"`
 	WebOrigins     types.Set    `tfsdk:"web_origins"`
 	ReadImages     types.Bool   `tfsdk:"read_images"`
+	ReadFiles      types.Bool   `tfsdk:"read_files"`
+	UnreadFiles    types.Object `tfsdk:"unread_files"`
 }
 
 func (*securitySettings) Metadata(_ context.Context, _ resource.MetadataRequest, res *resource.MetadataResponse) {
@@ -80,10 +87,14 @@ func (*securitySettings) Schema(_ context.Context, _ resource.SchemaRequest, res
 	for name, what := range readByModel {
 		protected[name] = choice("What happens to "+what+": `allow`, `redact` or `block`. "+outside, actions...)
 	}
+	unread := map[string]schema.Attribute{}
+	for name, what := range unreadFiles {
+		unread[name] = choice("What happens to "+what+": `allow` or `block`.", "allow", "block")
+	}
 	res.Schema = schema.Schema{
-		MarkdownDescription: "The security settings of a tenant. They always exist, so there is one resource for each tenant. It manages only the settings that the file names. The others stay as they are in the console, and destroying the resource changes nothing.",
+		MarkdownDescription: "The security settings of an application. They always exist, so there is one resource for each application. It manages only the settings that the file names. The others stay as they are in the console, and destroying the resource changes nothing.",
 		Attributes: map[string]schema.Attribute{
-			"tenant":          tenantAttribute(),
+			"application":     applicationAttribute(),
 			"attack_mode":     choice("What happens to requests that look like an attack: `off`, `observe` or `block`.", modes...),
 			"bot_protection":  choice("What happens when a program fills in a form that sends an email: `off`, `observe` or `block`. A sign-in page of your own has to send the check before you choose `block`.", modes...),
 			"second_detector": choice("Whether a second detector also judges requests: `off` or `observe`. It never blocks one.", modes[:2]...),
@@ -94,6 +105,14 @@ func (*securitySettings) Schema(_ context.Context, _ resource.SchemaRequest, res
 			"read_images": schema.BoolAttribute{
 				Optional: true, Computed: true, PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
 				MarkdownDescription: "Whether images may be checked for sensitive data. A model reads them, and it may belong to an outside AI service that then receives them.",
+			},
+			"read_files": schema.BoolAttribute{
+				Optional: true, Computed: true, PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
+				MarkdownDescription: "Whether files inside calls and answers of Relay are read, on routes with data protection.",
+			},
+			"unread_files": schema.SingleNestedAttribute{
+				Optional: true, Computed: true, MarkdownDescription: "What happens to files that were not read in full. Only what you name is managed.",
+				Attributes: unread, PlanModifiers: []planmodifier.Object{objectplanmodifier.UseStateForUnknown()},
 			},
 			"web_origins": schema.SetAttribute{
 				ElementType: types.StringType, Optional: true, Computed: true,
@@ -107,7 +126,7 @@ func (*securitySettings) Schema(_ context.Context, _ resource.SchemaRequest, res
 
 func (*securitySettings) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, res *resource.ModifyPlanResponse) {
 	if ends(ctx, req, res) {
-		res.Diagnostics.AddWarning("The security settings stay as they are", "A tenant always has them. Terraform only stops managing them.")
+		res.Diagnostics.AddWarning("The security settings stay as they are", "An application always has them. Terraform only stops managing them.")
 	}
 }
 
@@ -132,7 +151,7 @@ func (s *securitySettings) Update(ctx context.Context, req resource.UpdateReques
 func (s *securitySettings) change(ctx context.Context, config, plan securitySettingsModel, diags *diag.Diagnostics) securitySettingsModel {
 	in := api.SecuritySettings{
 		AttackMode: config.AttackMode.ValueString(), BotProtection: config.BotProtection.ValueString(), SecondDetector: config.SecondDetector.ValueString(),
-		DLP: named(config.DLP), ReadImages: config.ReadImages.ValueBoolPointer(),
+		DLP: named(config.DLP), ReadImages: config.ReadImages.ValueBoolPointer(), ReadFiles: config.ReadFiles.ValueBoolPointer(), UnreadFiles: named(config.UnreadFiles),
 	}
 	if !config.WebOrigins.IsNull() {
 		list := listOf(ctx, config.WebOrigins, diags)
@@ -141,40 +160,40 @@ func (s *securitySettings) change(ctx context.Context, config, plan securitySett
 	if diags.HasError() {
 		return plan
 	}
-	now, err := s.client.ChangeSecuritySettings(ctx, plan.Tenant.ValueString(), in)
+	now, err := s.client.ChangeSecuritySettings(ctx, plan.Application.ValueString(), in)
 	if err != nil {
 		diags.AddError(failed, err.Error())
 		return plan
 	}
-	return promised(plan, securityState(plan.Tenant, now))
+	return promised(plan, securityState(plan.Application, now))
 }
 
 func (s *securitySettings) Read(ctx context.Context, req resource.ReadRequest, res *resource.ReadResponse) {
-	var tenant types.String
-	res.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("tenant"), &tenant)...)
+	var application types.String
+	res.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("application"), &application)...)
 	if res.Diagnostics.HasError() {
 		return
 	}
-	now, err := s.client.SecuritySettings(ctx, tenant.ValueString())
+	now, err := s.client.SecuritySettings(ctx, application.ValueString())
 	if err != nil {
 		res.Diagnostics.AddError(failed, err.Error())
 		return
 	}
-	res.Diagnostics.Append(res.State.Set(ctx, securityState(tenant, now))...)
+	res.Diagnostics.Append(res.State.Set(ctx, securityState(application, now))...)
 }
 
 func (*securitySettings) Delete(context.Context, resource.DeleteRequest, *resource.DeleteResponse) {}
 
 func (*securitySettings) ImportState(ctx context.Context, req resource.ImportStateRequest, res *resource.ImportStateResponse) {
-	importTenant(ctx, req, res)
+	importApplication(ctx, req, res)
 }
 
-func importTenant(ctx context.Context, req resource.ImportStateRequest, res *resource.ImportStateResponse) {
-	if !tenantName.MatchString(req.ID) {
-		res.Diagnostics.AddError("The import needs TENANT", "Got "+req.ID+".")
+func importApplication(ctx context.Context, req resource.ImportStateRequest, res *resource.ImportStateResponse) {
+	if !applicationName.MatchString(req.ID) {
+		res.Diagnostics.AddError("The import needs APPLICATION", "Got "+req.ID+".")
 		return
 	}
-	res.Diagnostics.Append(res.State.SetAttribute(ctx, path.Root("tenant"), req.ID)...)
+	res.Diagnostics.Append(res.State.SetAttribute(ctx, path.Root("application"), req.ID)...)
 }
 
 func named(o types.Object) map[string]string {
@@ -187,41 +206,50 @@ func named(o types.Object) map[string]string {
 	return out
 }
 
-func protection(values map[string]attr.Value) types.Object {
+func texts(values map[string]attr.Value) types.Object {
 	kinds := map[string]attr.Type{}
-	for _, name := range everyDetector {
+	for name := range values {
 		kinds[name] = types.StringType
 	}
 	return types.ObjectValueMust(kinds, values)
 }
 
-func securityState(tenant types.String, s api.SecuritySettings) securitySettingsModel {
-	actions := map[string]attr.Value{}
-	for _, name := range everyDetector {
-		actions[name] = types.StringNull()
-		if action, ok := s.DLP[name]; ok {
-			actions[name] = types.StringValue(action)
+func chosen(names iter.Seq[string], values map[string]string) types.Object {
+	out := map[string]attr.Value{}
+	for name := range names {
+		out[name] = types.StringNull()
+		if value, ok := values[name]; ok {
+			out[name] = types.StringValue(value)
 		}
 	}
+	return texts(out)
+}
+
+func kept(plan, now types.Object) types.Object {
+	out := maps.Clone(now.Attributes())
+	for name, v := range plan.Attributes() {
+		out[name] = known(v, out[name])
+	}
+	return texts(out)
+}
+
+func securityState(application types.String, s api.SecuritySettings) securitySettingsModel {
 	origins := []string{}
 	if s.WebOrigins != nil {
 		origins = *s.WebOrigins
 	}
 	return securitySettingsModel{
-		Tenant: tenant, AttackMode: types.StringValue(s.AttackMode), BotProtection: types.StringValue(s.BotProtection), SecondDetector: types.StringValue(s.SecondDetector),
-		DLP: protection(actions), WebOrigins: setOf(origins), ReadImages: types.BoolPointerValue(s.ReadImages),
+		Application: application, AttackMode: types.StringValue(s.AttackMode), BotProtection: types.StringValue(s.BotProtection), SecondDetector: types.StringValue(s.SecondDetector),
+		DLP: chosen(slices.Values(everyDetector), s.DLP), WebOrigins: setOf(origins), ReadImages: types.BoolPointerValue(s.ReadImages),
+		ReadFiles: types.BoolPointerValue(s.ReadFiles), UnreadFiles: chosen(maps.Keys(unreadFiles), s.UnreadFiles),
 	}
 }
 
 func promised(plan, now securitySettingsModel) securitySettingsModel {
 	now.AttackMode, now.BotProtection = known(plan.AttackMode, now.AttackMode), known(plan.BotProtection, now.BotProtection)
 	now.SecondDetector, now.WebOrigins = known(plan.SecondDetector, now.SecondDetector), known(plan.WebOrigins, now.WebOrigins)
-	now.ReadImages = known(plan.ReadImages, now.ReadImages)
-	actions := maps.Clone(now.DLP.Attributes())
-	for name, v := range plan.DLP.Attributes() {
-		actions[name] = known(v, actions[name])
-	}
-	now.DLP = protection(actions)
+	now.ReadImages, now.ReadFiles = known(plan.ReadImages, now.ReadImages), known(plan.ReadFiles, now.ReadFiles)
+	now.DLP, now.UnreadFiles = kept(plan.DLP, now.DLP), kept(plan.UnreadFiles, now.UnreadFiles)
 	return now
 }
 

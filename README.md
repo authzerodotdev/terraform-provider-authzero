@@ -2,7 +2,7 @@
 
 # Terraform provider for AuthZero
 
-Describe the applications, APIs, permissions, roles, organizations, single sign-on connections, own domains, security settings, Vault secrets, Relay routes and Clearance rules of an [AuthZero](https://authzero.dev) tenant in files. It works with Terraform and OpenTofu, version 1.11 or later.
+Describe the clients, APIs, permissions, roles, tenants, single sign-on connections, own domains, security settings, Vault secrets, Relay routes and Clearance rules of an [AuthZero](https://authzero.dev) application in files. It works with Terraform and OpenTofu, version 1.11 or later.
 
 - Start with the [guide](https://developers.authzero.dev/terraform).
 - Every resource has a page in [docs](docs/index.md).
@@ -22,8 +22,8 @@ provider "authzero" {
   private_key_file = "deployment.pem"
 }
 
-resource "authzero_application" "website" {
-  tenant                     = "production"
+resource "authzero_client" "website" {
+  application                = "production"
   name                       = "Website"
   redirect_uris              = ["https://app.example.com/callback"]
   token_endpoint_auth_method = "none"

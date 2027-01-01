@@ -1,18 +1,18 @@
 ---
 page_title: "authzero_role"
 description: >-
-  A role of a tenant: a name for a list of permissions.
+  A role of an application: a name for a list of permissions.
 ---
 
 # authzero_role
 
-A role of a tenant: a name for a list of permissions. People and services hold it in an organization. Who holds it is not in the file.
+A role of an application: a name for a list of permissions. People and services hold it in a tenant. Who holds it is not in the file.
 
 ## Example
 
 ```hcl
 resource "authzero_role" "viewer" {
-  tenant      = "production"
+  application = "production"
   name        = "viewer"
   description = "Sees orders"
   permissions = [authzero_permission.read.name]
@@ -21,8 +21,8 @@ resource "authzero_role" "viewer" {
 
 ## Required
 
+- `application` (text) The name of the application, the first part of its built-in address.
 - `name` (text) The name of the role, such as `editor`. A change replaces the role, and everybody who holds the old one loses it.
-- `tenant` (text) The name of the tenant, the first part of its built-in address.
 
 ## Optional
 
@@ -34,5 +34,5 @@ resource "authzero_role" "viewer" {
 Something that exists already is never taken over silently. Import it first:
 
 ```bash
-terraform import authzero_role.NAME TENANT/NAME
+terraform import authzero_role.NAME APPLICATION/NAME
 ```

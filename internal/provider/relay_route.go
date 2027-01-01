@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 
+	"github.com/hashicorp/terraform-plugin-framework-validators/boolvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/listvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/mapvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/resourcevalidator"
@@ -16,7 +17,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/mapdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
@@ -26,11 +26,14 @@ import (
 	"authzero.dev/terraform-provider-authzero/internal/api"
 )
 
+const speaksMCP = "mcp"
+
 var (
 	routeKey     = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
 	relayMethods = []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"}
-	relayKinds   = append(slices.Clone(relayMethods), "WEBSOCKET")
-	secretOwners = []string{"tenant", "organization", "person"}
+	relayKinds   = append(slices.Clone(relayMethods), "QUERY", "WEBSOCKET")
+	secretOwners = []string{"application", "tenant", "person"}
+	protocols    = []string{"http", speaksMCP, "grpc", "graphql"}
 
 	ruleType       = types.ObjectType{AttrTypes: map[string]attr.Type{"methods": types.SetType{ElemType: types.StringType}, "path": types.StringType}}
 	permissionType = types.ObjectType{AttrTypes: map[string]attr.Type{"description": types.StringType, "rules": types.ListType{ElemType: ruleType}}}
@@ -41,7 +44,7 @@ type relayRoute struct{ connected }
 func newRelayRoute() resource.Resource { return &relayRoute{} }
 
 type relayRouteModel struct {
-	Tenant      types.String               `tfsdk:"tenant"`
+	Application types.String               `tfsdk:"application"`
 	ID          types.String               `tfsdk:"id"`
 	Key         types.String               `tfsdk:"key"`
 	Name        types.String               `tfsdk:"name"`
@@ -49,11 +52,17 @@ type relayRouteModel struct {
 	Secret      *relaySecret               `tfsdk:"secret"`
 	Service     types.String               `tfsdk:"service"`
 	Recipe      types.String               `tfsdk:"recipe"`
+	Token       *relayToken                `tfsdk:"token"`
+	Client      *relaySignIn               `tfsdk:"client"`
+	None        types.Bool                 `tfsdk:"none"`
+	Speaks      types.String               `tfsdk:"speaks"`
 	Permissions map[string]relayPermission `tfsdk:"permissions"`
 	BaseURL     types.String               `tfsdk:"base_url"`
 	Credential  types.String               `tfsdk:"credential"`
 	Paused      types.Bool                 `tfsdk:"paused"`
 	Data        types.String               `tfsdk:"data_protection"`
+	Answers     types.String               `tfsdk:"answer_protection"`
+	Orders      types.String               `tfsdk:"answer_instructions"`
 	Signed      types.Bool                 `tfsdk:"signed"`
 }
 
@@ -61,6 +70,19 @@ type relaySecret struct {
 	Collection types.String `tfsdk:"collection"`
 	Name       types.String `tfsdk:"name"`
 	Owner      types.String `tfsdk:"owner"`
+}
+
+type relayToken struct {
+	API    types.String `tfsdk:"api"`
+	Scopes []string     `tfsdk:"scopes"`
+}
+
+type relaySignIn struct {
+	TokenURL   types.String `tfsdk:"token_url"`
+	Collection types.String `tfsdk:"collection"`
+	Name       types.String `tfsdk:"name"`
+	Scopes     []string     `tfsdk:"scopes"`
+	Resource   types.String `tfsdk:"resource"`
 }
 
 type relayPermission struct {
@@ -88,11 +110,11 @@ func (*relayRoute) Schema(_ context.Context, _ resource.SchemaRequest, res *reso
 	server := fixedName("The address of the service, such as `https://api.github.com`. It may have a path, and Relay adds the path of each call to it. A change replaces the route.")
 	server.Validators = []validator.String{canonicalServer{}}
 	res.Schema = schema.Schema{
-		MarkdownDescription: "A route of Relay. Agents call the service through it, and Relay adds the credential, so that no agent sees it. A route has exactly one of `secret`, `service` and `recipe`.",
+		MarkdownDescription: "A route of Relay. Agents call the service through it, and Relay adds the credential, so that no agent sees it. A route has exactly one of `secret`, `service`, `recipe`, `token`, `client` and `none`.",
 		Attributes: map[string]schema.Attribute{
-			"tenant": tenantAttribute(),
-			"id":     givenOut("The same as `key`. Use it in the clients and the rules of the route, so that they are made again when the route is replaced."),
-			"key":    fixedName("The name of the route in its address, such as `github`: lowercase letters, digits and hyphens. A change replaces the route."),
+			"application": applicationAttribute(),
+			"id":          givenOut("The same as `key`. Use it in the clients and the rules of the route, so that they are made again when the route is replaced."),
+			"key":         fixedName("The name of the route in its address, such as `github`: lowercase letters, digits and hyphens. A change replaces the route."),
 			"name": schema.StringAttribute{
 				Optional: true, Computed: true, MarkdownDescription: "The name that people see. Without it, the name is the key.",
 				Validators:    []validator.String{stringvalidator.LengthAtLeast(1), stringvalidator.RegexMatches(trimmed, "must have no spaces around it")},
@@ -106,40 +128,76 @@ func (*relayRoute) Schema(_ context.Context, _ resource.SchemaRequest, res *reso
 					"name":       schema.StringAttribute{Required: true, MarkdownDescription: "The name of the secret."},
 					"owner": schema.StringAttribute{
 						Optional: true, Computed: true, Default: stringdefault.StaticString(secretOwners[0]),
-						MarkdownDescription: "Whose secret it is: the one of the `tenant`, of the `organization` that the agent works for, or of the `person`. The default is `tenant`.",
+						MarkdownDescription: "Whose secret it is: the one of the `application`, of the `tenant` that the agent works for, or of the `person`. The default is `application`.",
 						Validators:          []validator.String{stringvalidator.OneOf(secretOwners...)},
 					},
 				},
 			},
-			"service":     optionalText("The key of an outside service. Relay sends the account that the person connected."),
-			"recipe":      optionalText("The ID of a published recipe. Relay sends the token that the recipe gets for each call."),
-			"permissions": permissionsAttribute(),
-			"data_protection": schema.StringAttribute{
-				Optional: true, Computed: true,
-				MarkdownDescription: "What happens to sensitive data in the requests: `off` checks nothing, `observe` records what would happen, and `enforce` masks or refuses it. What counts as sensitive is in `dlp` of `authzero_security_settings`. Without it, a new route has `off`, and Terraform leaves the setting of an existing one as it is.",
-				Validators:          []validator.String{stringvalidator.OneOf("off", "observe", "enforce")},
-				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+			"service": optionalText("The key of an outside service. Relay sends the account that the person connected."),
+			"recipe":  optionalText("The ID of a published recipe. Relay sends the token that the recipe gets for each call."),
+			"token": schema.SingleNestedAttribute{
+				Optional: true, MarkdownDescription: "For an API of your own. Relay makes a token of the application for each call, for the person and this API. It is valid for one minute.",
+				Attributes: map[string]schema.Attribute{
+					"api": schema.StringAttribute{Required: true, MarkdownDescription: "The identifier of the API, as in `authzero_api`."},
+					"scopes": schema.SetAttribute{
+						ElementType: types.StringType, Required: true, MarkdownDescription: "What the token may do there. The permissions of the route limit it further.",
+						Validators: []validator.Set{setvalidator.SizeBetween(1, 100)},
+					},
+				},
 			},
-			"base_url":   givenOut("The address that agents call instead of the server."),
-			"credential": schema.StringAttribute{Computed: true, MarkdownDescription: "Whether the credential can be used now: `ready`, `missing`, `expired` or `other_server`. It is `each` when every organization or person has a secret of their own."},
-			"paused":     schema.BoolAttribute{Computed: true, MarkdownDescription: "Whether the route is paused. Routes are paused in the console, and Terraform leaves that as it is."},
-			"signed":     schema.BoolAttribute{Computed: true, MarkdownDescription: "Whether Relay signs each call with the signing key of the agent (Web Bot Auth). This is set in the console, and Terraform leaves it as it is."},
+			"client": schema.SingleNestedAttribute{
+				Optional: true, MarkdownDescription: "Relay signs in itself with OAuth client credentials and uses the token that it gets. The secret in the Vault has the client ID as its username and the client secret as its value. It is made for Relay, for the server of `token_url`, and attached as `basic`.",
+				Attributes: map[string]schema.Attribute{
+					"token_url":  schema.StringAttribute{Required: true, MarkdownDescription: "The token endpoint of the authorization server."},
+					"collection": schema.StringAttribute{Required: true, MarkdownDescription: "The name of the collection."},
+					"name":       schema.StringAttribute{Required: true, MarkdownDescription: "The name of the secret."},
+					"scopes": schema.SetAttribute{
+						ElementType: types.StringType, Optional: true, MarkdownDescription: "What Relay asks for.",
+						Validators: []validator.Set{setvalidator.SizeBetween(1, 100)},
+					},
+					"resource": optionalText("The audience of the token (RFC 8707). For an MCP server it is the address of the server."),
+				},
+			},
+			"none": schema.BoolAttribute{Optional: true, MarkdownDescription: "`true` for a server that asks for no credential.", Validators: []validator.Bool{boolvalidator.Equals(true)}},
+			"speaks": schema.StringAttribute{
+				Optional: true, Computed: true, Default: stringdefault.StaticString(protocols[0]),
+				MarkdownDescription: "What the server speaks: `http`, `mcp` for an MCP server that you have already, `grpc` or `graphql`. Agents use the last three only through an MCP server of AuthZero. For `mcp`, a person looks at each tool in the console and allows it. The default is `http`. A change replaces the route.",
+				Validators:          []validator.String{stringvalidator.OneOf(protocols...)},
+				PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
+			},
+			"permissions":         permissionsAttribute(),
+			"data_protection":     protectionAttribute("What happens to sensitive data in the requests: `off` checks nothing, `observe` records what would happen, and `enforce` masks or refuses it. What counts as sensitive is in `dlp` of `authzero_security_settings`."),
+			"answer_protection":   protectionAttribute("The same for the answers of the service. With `enforce`, Relay reads every answer first: the route streams nothing, opens no WebSocket and passes on only JSON and text of at most 1 MB."),
+			"answer_instructions": protectionAttribute("What happens to texts in the answers that give orders to the agent: `off` looks for none, `observe` counts them, and `enforce` replaces them with a note. An installation offers this only when it has a decision model, and some installations use an outside AI service for it, which then reads the answers."),
+			"base_url":            givenOut("The address that agents call instead of the server."),
+			"credential":          schema.StringAttribute{Computed: true, MarkdownDescription: "Whether the credential can be used now: `ready`, `missing`, `expired` or `other_server`. It is `each` when every tenant or person has a secret of their own."},
+			"paused":              schema.BoolAttribute{Computed: true, MarkdownDescription: "Whether the route is paused. Routes are paused in the console, and Terraform leaves that as it is."},
+			"signed":              schema.BoolAttribute{Computed: true, MarkdownDescription: "Whether Relay signs each call with the signing key of the agent (Web Bot Auth). This is set in the console, and Terraform leaves it as it is."},
 		},
+	}
+}
+
+func protectionAttribute(description string) schema.StringAttribute {
+	return schema.StringAttribute{
+		Optional: true, Computed: true,
+		MarkdownDescription: description + " Without it, a new route has `off`, and Terraform leaves the setting of an existing one as it is.",
+		Validators:          []validator.String{stringvalidator.OneOf("off", "observe", "enforce")},
+		PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 	}
 }
 
 func permissionsAttribute() schema.MapNestedAttribute {
 	return schema.MapNestedAttribute{
-		Optional: true, Computed: true, Default: mapdefault.StaticValue(standardPermissions()),
-		MarkdownDescription: "What a client can be allowed to do, by name. The default is `read` for `GET` and `HEAD`, and `write` for `POST`, `PUT`, `PATCH` and `DELETE`, on every path. A permission that a client has cannot go: take it away from the clients and apply first.",
+		Optional: true, Computed: true, PlanModifiers: []planmodifier.Map{usualPermissions{}},
+		MarkdownDescription: "What a client can be allowed to do, by name. The default is `read` for `GET` and `HEAD`, and `write` for `POST`, `PUT`, `PATCH` and `DELETE`, on every path. For `grpc` and `graphql`, `read` has `QUERY`, the calls that only read, and `write` has `POST`. A permission that a client has cannot go: take it away from the clients and apply first.",
 		Validators:          []validator.Map{mapvalidator.SizeAtLeast(1)},
 		NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
 			"description": schema.StringAttribute{Required: true, MarkdownDescription: "What it allows, for the people who read it.", Validators: []validator.String{stringvalidator.RegexMatches(trimmed, "must have no spaces around it")}},
 			"rules": schema.ListNestedAttribute{
-				Required: true, MarkdownDescription: "The calls that it allows. One of them has to fit.",
+				Optional: true, MarkdownDescription: "The calls that it allows. One of them has to fit. Required, except for a route that speaks `mcp`: there a permission holds the tools that a person allows with it.",
 				Validators: []validator.List{listvalidator.SizeAtLeast(1)},
 				NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
-					"methods": methodsAttribute("The methods, such as `GET`. `WEBSOCKET` allows a WebSocket, which `GET` does not include."),
+					"methods": methodsAttribute("The methods, such as `GET`. `QUERY` is a call that reads and has a body. `WEBSOCKET` allows a WebSocket, which `GET` does not include."),
 					"path":    schema.StringAttribute{Required: true, MarkdownDescription: "The path below the server. `*` stands for one part, and `/**` at the end for everything below."},
 				}},
 			},
@@ -147,17 +205,46 @@ func permissionsAttribute() schema.MapNestedAttribute {
 	}
 }
 
-func standardPermissions() types.Map {
+func standardPermissions(speaks string) types.Map {
 	allowed := func(description string, methods ...string) attr.Value {
-		rule := types.ObjectValueMust(ruleType.AttrTypes, map[string]attr.Value{"methods": setOf(methods), "path": types.StringValue("/**")})
-		return types.ObjectValueMust(permissionType.AttrTypes, map[string]attr.Value{
-			"description": types.StringValue(description), "rules": types.ListValueMust(ruleType, []attr.Value{rule}),
-		})
+		rules := types.ListNull(ruleType)
+		if len(methods) > 0 {
+			rule := types.ObjectValueMust(ruleType.AttrTypes, map[string]attr.Value{"methods": setOf(methods), "path": types.StringValue("/**")})
+			rules = types.ListValueMust(ruleType, []attr.Value{rule})
+		}
+		return types.ObjectValueMust(permissionType.AttrTypes, map[string]attr.Value{"description": types.StringValue(description), "rules": rules})
 	}
-	return types.MapValueMust(permissionType, map[string]attr.Value{
-		"read":  allowed("Read everything the service shows.", relayMethods[:2]...),
-		"write": allowed("Create, change and delete.", relayMethods[2:]...),
-	})
+	var read, write attr.Value
+	switch speaks {
+	case speaksMCP:
+		read, write = allowed("Use the tools that only read."), allowed("Use the tools that change something.")
+	case "grpc", "graphql":
+		read, write = allowed("Make calls that only read.", "QUERY"), allowed("Make calls that change something.", "POST")
+	default:
+		read, write = allowed("Read everything the service shows.", relayMethods[:2]...), allowed("Create, change and delete.", relayMethods[2:]...)
+	}
+	return types.MapValueMust(permissionType, map[string]attr.Value{"read": read, "write": write})
+}
+
+type usualPermissions struct{}
+
+func (usualPermissions) Description(context.Context) string {
+	return "Without permissions, the route has read and write."
+}
+
+func (m usualPermissions) MarkdownDescription(ctx context.Context) string { return m.Description(ctx) }
+
+func (usualPermissions) PlanModifyMap(ctx context.Context, req planmodifier.MapRequest, res *planmodifier.MapResponse) {
+	if !req.ConfigValue.IsNull() || req.Plan.Raw.IsNull() {
+		return
+	}
+	var speaks types.String
+	res.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("speaks"), &speaks)...)
+	if speaks.IsUnknown() {
+		res.PlanValue = types.MapUnknown(permissionType)
+		return
+	}
+	res.PlanValue = standardPermissions(speaks.ValueString())
 }
 
 type likeTheKey struct{}
@@ -173,21 +260,51 @@ func (likeTheKey) PlanModifyString(ctx context.Context, req planmodifier.StringR
 }
 
 func (*relayRoute) ConfigValidators(context.Context) []resource.ConfigValidator {
-	return []resource.ConfigValidator{resourcevalidator.ExactlyOneOf(path.MatchRoot("secret"), path.MatchRoot("service"), path.MatchRoot("recipe"))}
+	return []resource.ConfigValidator{resourcevalidator.ExactlyOneOf(path.MatchRoot("secret"), path.MatchRoot("service"), path.MatchRoot("recipe"), path.MatchRoot("token"), path.MatchRoot("client"), path.MatchRoot("none"))}
+}
+
+func (*relayRoute) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, res *resource.ValidateConfigResponse) {
+	var speaks types.String
+	var permissions types.Map
+	res.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("speaks"), &speaks)...)
+	res.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("permissions"), &permissions)...)
+	if res.Diagnostics.HasError() || speaks.IsUnknown() || permissions.IsUnknown() {
+		return
+	}
+	for name, one := range permissions.Elements() {
+		permission, ok := one.(types.Object)
+		if !ok || permission.IsUnknown() || permission.IsNull() {
+			continue
+		}
+		rules, at := permission.Attributes()["rules"], path.Root("permissions").AtMapKey(name).AtName("rules")
+		switch mcp := speaks.ValueString() == speaksMCP; {
+		case mcp && !rules.IsNull():
+			res.Diagnostics.AddAttributeError(at, "The permission has rules", "On a route that speaks mcp, a permission holds the tools that a person allows with it. Leave the rules out.")
+		case !mcp && rules.IsNull():
+			res.Diagnostics.AddAttributeError(at, "The permission has no rules", "Say which calls it allows.")
+		}
+	}
 }
 
 func (*relayRoute) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, res *resource.ModifyPlanResponse) {
-	if ends(ctx, req, res, "key", "server") {
+	if ends(ctx, req, res, "key", "server", "speaks") {
 		var key types.String
 		res.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("key"), &key)...)
 		res.Diagnostics.AddWarning("A route is deleted", "Agents cannot call "+key.ValueString()+" from then on. Its clients and its Clearance rules go with it, also those that are not in the file.")
 	}
+	nothingNew(req, res, "id", "base_url", "credential", "paused", "signed")
 }
 
 func (m relayRouteModel) source() api.RelaySource {
-	out := api.RelaySource{Service: m.Service.ValueStringPointer(), Recipe: m.Recipe.ValueStringPointer()}
+	out := api.RelaySource{Service: m.Service.ValueStringPointer(), Recipe: m.Recipe.ValueStringPointer(), None: m.None.ValueBoolPointer()}
 	if s := m.Secret; s != nil {
 		out.Secret = &api.RelaySecret{Collection: s.Collection.ValueString(), Name: s.Name.ValueString(), Owner: s.Owner.ValueString()}
+	}
+	if t := m.Token; t != nil {
+		out.Token = &api.RelayToken{API: t.API.ValueString(), Scopes: slices.Sorted(slices.Values(t.Scopes))}
+	}
+	if c := m.Client; c != nil {
+		out.Client = &api.RelaySignIn{TokenURL: c.TokenURL.ValueString(), Collection: c.Collection.ValueString(), Name: c.Name.ValueString(), Scopes: slices.Sorted(slices.Values(c.Scopes)), Resource: c.Resource.ValueString()}
 	}
 	return out
 }
@@ -211,35 +328,36 @@ func (r *relayRoute) Create(ctx context.Context, req resource.CreateRequest, res
 	if res.Diagnostics.HasError() {
 		return
 	}
-	made, err := r.client.CreateRoute(ctx, plan.Tenant.ValueString(), api.NewRoute{
-		RelaySource: plan.source(), Key: plan.Key.ValueString(), Name: known(plan.Name, plan.Key).ValueString(), Server: plan.Server.ValueString(), Permissions: plan.permissions(), Data: plan.Data.ValueString(),
+	made, err := r.client.CreateRoute(ctx, plan.Application.ValueString(), api.NewRoute{
+		RelaySource: plan.source(), Key: plan.Key.ValueString(), Name: known(plan.Name, plan.Key).ValueString(), Server: plan.Server.ValueString(), Permissions: plan.permissions(),
+		Data: plan.Data.ValueString(), Answers: plan.Answers.ValueString(), Orders: plan.Orders.ValueString(), Speaks: plan.Speaks.ValueString(),
 	})
 	if api.HasCode(err, "route_exists") {
-		res.Diagnostics.AddAttributeError(path.Root("key"), "The tenant has this route already", "To manage it here, import it with TENANT/KEY.")
+		res.Diagnostics.AddAttributeError(path.Root("key"), "The application has this route already", "To manage it here, import it with APPLICATION/KEY.")
 		return
 	}
 	if err != nil {
 		res.Diagnostics.AddError(failed, err.Error())
 		return
 	}
-	res.Diagnostics.Append(res.State.Set(ctx, routeState(plan.Tenant, made))...)
+	res.Diagnostics.Append(res.State.Set(ctx, routeState(plan.Application, made))...)
 }
 
 func (r *relayRoute) Read(ctx context.Context, req resource.ReadRequest, res *resource.ReadResponse) {
-	var tenant, key types.String
-	res.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("tenant"), &tenant)...)
+	var application, key types.String
+	res.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("application"), &application)...)
 	res.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("key"), &key)...)
 	if res.Diagnostics.HasError() {
 		return
 	}
-	now, found, err := r.client.Route(ctx, tenant.ValueString(), key.ValueString())
+	now, found, err := r.client.Route(ctx, application.ValueString(), key.ValueString())
 	switch {
 	case err != nil:
 		res.Diagnostics.AddError(failed, err.Error())
 	case !found:
 		res.State.RemoveResource(ctx)
 	default:
-		res.Diagnostics.Append(res.State.Set(ctx, routeState(tenant, now))...)
+		res.Diagnostics.Append(res.State.Set(ctx, routeState(application, now))...)
 	}
 }
 
@@ -250,19 +368,22 @@ func (r *relayRoute) Update(ctx context.Context, req resource.UpdateRequest, res
 	if res.Diagnostics.HasError() {
 		return
 	}
-	in := api.RouteChanges{Name: changedText(state.Name, known(plan.Name, plan.Key)), Data: changedText(state.Data, known(plan.Data, state.Data))}
+	in := api.RouteChanges{
+		Name: changedText(state.Name, known(plan.Name, plan.Key)), Data: changedText(state.Data, known(plan.Data, state.Data)),
+		Answers: changedText(state.Answers, known(plan.Answers, state.Answers)), Orders: changedText(state.Orders, known(plan.Orders, state.Orders)),
+	}
 	if source := plan.source(); !sameJSON(source, state.source()) {
 		in.RelaySource = source
 	}
 	if permissions := plan.permissions(); !sameJSON(permissions, state.permissions()) {
 		in.Permissions = permissions
 	}
-	now, err := r.client.ChangeRoute(ctx, plan.Tenant.ValueString(), plan.Key.ValueString(), in)
+	now, err := r.client.ChangeRoute(ctx, plan.Application.ValueString(), plan.Key.ValueString(), in)
 	if err != nil {
 		routeProblem(err, &res.Diagnostics)
 		return
 	}
-	next := routeState(plan.Tenant, now)
+	next := routeState(plan.Application, now)
 	next.Credential, next.Paused = known(plan.Credential, next.Credential), known(plan.Paused, next.Paused)
 	res.Diagnostics.Append(res.State.Set(ctx, next)...)
 }
@@ -281,25 +402,39 @@ func (r *relayRoute) Delete(ctx context.Context, req resource.DeleteRequest, res
 	if res.Diagnostics.HasError() {
 		return
 	}
-	if err := r.client.DeleteRoute(ctx, state.Tenant.ValueString(), state.Key.ValueString()); err != nil {
+	if err := r.client.DeleteRoute(ctx, state.Application.ValueString(), state.Key.ValueString()); err != nil {
 		res.Diagnostics.AddError(failed, err.Error())
 	}
 }
 
 func (*relayRoute) ImportState(ctx context.Context, req resource.ImportStateRequest, res *resource.ImportStateResponse) {
-	importInto(ctx, "key", "TENANT/KEY", routeKey, req, res)
+	importInto(ctx, "key", "APPLICATION/KEY", routeKey, req, res)
 }
 
-func routeState(tenant types.String, r api.Route) relayRouteModel {
+func routeState(application types.String, r api.Route) relayRouteModel {
 	out := relayRouteModel{
-		Tenant: tenant, ID: types.StringValue(r.Key), Key: types.StringValue(r.Key), Name: types.StringValue(r.Name), Server: types.StringValue(r.Server),
+		Application: application, ID: types.StringValue(r.Key), Key: types.StringValue(r.Key), Name: types.StringValue(r.Name), Server: types.StringValue(r.Server),
 		Service: types.StringPointerValue(r.Service), Recipe: types.StringPointerValue(r.Recipe), Permissions: map[string]relayPermission{},
 		BaseURL: types.StringValue(r.BaseURL), Credential: types.StringValue(r.Credential), Paused: types.BoolValue(r.Paused), Data: types.StringValue(r.Data), Signed: types.BoolValue(r.Signed),
+		Answers: types.StringValue(r.Answers), Orders: types.StringValue(r.Orders), None: types.BoolPointerValue(r.None), Speaks: types.StringValue(r.Speaks),
 	}
 	if s := r.Secret; s != nil {
 		out.Secret = &relaySecret{Collection: types.StringValue(s.Collection), Name: types.StringValue(s.Name), Owner: types.StringValue(s.Owner)}
 	}
+	if t := r.Token; t != nil {
+		out.Token = &relayToken{API: types.StringValue(t.API), Scopes: t.Scopes}
+	}
+	if c := r.Client; c != nil {
+		out.Client = &relaySignIn{TokenURL: types.StringValue(c.TokenURL), Collection: types.StringValue(c.Collection), Name: types.StringValue(c.Name), Resource: textOrNull(c.Resource)}
+		if len(c.Scopes) > 0 {
+			out.Client.Scopes = c.Scopes
+		}
+	}
 	for _, p := range r.Permissions {
+		if r.Speaks == speaksMCP {
+			out.Permissions[p.Name] = relayPermission{Description: types.StringValue(p.Description)}
+			continue
+		}
 		rules := make([]relayRule, len(p.Rules))
 		for i, one := range p.Rules {
 			rules[i] = relayRule{Methods: one.Methods, Path: types.StringValue(one.Path)}

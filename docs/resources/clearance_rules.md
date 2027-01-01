@@ -12,8 +12,8 @@ What Clearance checks before a call of a route goes out. It manages all the rule
 
 ```hcl
 resource "authzero_clearance_rules" "tracker" {
-  tenant = "production"
-  route  = authzero_relay_route.tracker.id
+  application = "production"
+  route       = authzero_relay_route.tracker.id
   rules = [
     {
       name    = "No deletions"
@@ -36,8 +36,8 @@ resource "authzero_clearance_rules" "tracker" {
 
 ## Required
 
+- `application` (text) The name of the application, the first part of its built-in address.
 - `route` (text) The route: use the `id` of `authzero_relay_route`.
-- `tenant` (text) The name of the tenant, the first part of its built-in address.
 
 ## Optional
 
@@ -69,11 +69,11 @@ resource "authzero_clearance_rules" "tracker" {
 ### Optional
 
 - `expires_in` (number) The seconds after which the question ends without an answer, from 60 to 86400. The default is 600.
-- `organization_id` (text) The ID of the organization whose people answer.
 - `passkey` (true or false) Whether they have to confirm with a passkey. The default is `false`.
-- `person` (true or false) Whether the person whom the agent works for answers. Give either `person`, or `organization_id` and `role`.
-- `role` (text) The role that the people who answer have in the organization.
+- `person` (true or false) Whether the person whom the agent works for answers. Give either `person`, or `tenant_id` and `role`.
+- `role` (text) The role that the people who answer have in the tenant.
 - `show` (list of text) The fields of the call that the people see, as JSON pointers such as `/amount`.
+- `tenant_id` (text) The ID of the tenant whose people answer.
 
 <a id="judge"></a>
 
@@ -102,5 +102,5 @@ resource "authzero_clearance_rules" "tracker" {
 Something that exists already is never taken over silently. Import it first:
 
 ```bash
-terraform import authzero_clearance_rules.NAME TENANT/ROUTE
+terraform import authzero_clearance_rules.NAME APPLICATION/ROUTE
 ```

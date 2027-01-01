@@ -19,36 +19,36 @@ variable "northwind_secret" {
 }
 
 resource "authzero_sso_connection" "northwind" {
-  tenant                = "production"
+  application           = "production"
   name                  = "Northwind"
   issuer                = "https://login.northwind.example"
   client_id             = "authzero"
   client_secret         = var.northwind_secret
   client_secret_version = "1"
   domains               = ["northwind.example"]
-  organization_id       = authzero_organization.northwind.id
+  tenant_id             = authzero_tenant.northwind.id
 }
 ```
 
 ## Required
 
+- `application` (text) The name of the application, the first part of its built-in address.
 - `name` (text) The name that people see on the sign-in page.
-- `tenant` (text) The name of the tenant, the first part of its built-in address.
 
 ## Optional
 
-- `accepts_assertions` (true or false) Whether applications get access tokens for people of this provider with an identity assertion that it signed (ID-JAG). OpenID Connect only. The default is `false`.
+- `accepts_assertions` (true or false) Whether clients get access tokens for people of this provider with an identity assertion that it signed (ID-JAG). OpenID Connect only. The default is `false`.
 - `client_id` (text) The client ID that the provider gave out. OpenID Connect only. After a change AuthZero matches people by their address again.
 - `client_secret` (text, never stored) The client secret that the provider gave out. OpenID Connect only. Terraform does not store it, so it needs Terraform 1.11 or OpenTofu 1.11, or a later one. It is sent when `client_secret_version`, `issuer` or `client_id` changes.
 - `client_secret_version` (text) Any text, such as `1`. Change it to send a new `client_secret`, because Terraform cannot see that the secret itself changed.
 - `create_users` (true or false) Whether a person who is new becomes a user at the first sign-in. The default is `true`.
-- `domains` (set of text) The email domains of the company, such as `example.com`. A domain belongs to one connection. Each one has to be proven with the record in `domain_records`, except in a development tenant.
+- `domains` (set of text) The email domains of the company, such as `example.com`. A domain belongs to one connection. Each one has to be proven with the record in `domain_records`, except in a development application.
 - `issuer` (text) The address of the provider. OpenID Connect only, and needed there. With SAML it is an output: the entity ID in the metadata of the provider. After a change AuthZero matches people by their address again.
 - `metadata` (text) The metadata of the provider as XML, if it has no address. SAML only.
 - `metadata_url` (text) The address of the metadata of the provider. SAML only. AuthZero reads new certificates from there.
-- `organization_id` (text) The ID of the organization that people join when they sign in for the first time.
 - `protocol` (text) `oidc` for OpenID Connect or `saml` for SAML 2.0. The default is `oidc`. A change replaces the connection.
 - `required` (true or false) Whether people with an address in a proven domain can sign in only through this connection. The default is `false`.
+- `tenant_id` (text) The ID of the tenant that people join when they sign in for the first time.
 
 ## Outputs
 
@@ -72,5 +72,5 @@ resource "authzero_sso_connection" "northwind" {
 Something that exists already is never taken over silently. Import it first:
 
 ```bash
-terraform import authzero_sso_connection.NAME TENANT/ID
+terraform import authzero_sso_connection.NAME APPLICATION/ID
 ```

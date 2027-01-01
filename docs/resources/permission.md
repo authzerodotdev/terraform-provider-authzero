@@ -1,18 +1,18 @@
 ---
 page_title: "authzero_permission"
 description: >-
-  A permission of a tenant.
+  A permission of an application.
 ---
 
 # authzero_permission
 
-A permission of a tenant. Roles are made of permissions.
+A permission of an application. Roles are made of permissions.
 
 ## Example
 
 ```hcl
 resource "authzero_permission" "read" {
-  tenant      = "production"
+  application = "production"
   name        = "orders:read"
   description = "See orders"
 }
@@ -20,8 +20,8 @@ resource "authzero_permission" "read" {
 
 ## Required
 
+- `application` (text) The name of the application, the first part of its built-in address.
 - `name` (text) What is allowed, as `namespace:action`, such as `documents:read`. The namespaces `op` and `authzero` are reserved. A change replaces the permission, and every role loses the old one.
-- `tenant` (text) The name of the tenant, the first part of its built-in address.
 
 ## Optional
 
@@ -32,5 +32,5 @@ resource "authzero_permission" "read" {
 Something that exists already is never taken over silently. Import it first:
 
 ```bash
-terraform import authzero_permission.NAME TENANT/NAME
+terraform import authzero_permission.NAME APPLICATION/NAME
 ```

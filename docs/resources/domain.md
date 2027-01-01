@@ -1,19 +1,19 @@
 ---
 page_title: "authzero_domain"
 description: >-
-  A domain of your own for a tenant.
+  A domain of your own for an application.
 ---
 
 # authzero_domain
 
-A domain of your own for a tenant. Create the two DNS records from its outputs, prove it with `authzero_domain_verification`, and use it with `authzero_tenant_address`. The service client needs the role `tenant_owner`.
+A domain of your own for an application. Create the two DNS records from its outputs, prove it with `authzero_domain_verification`, and use it with `authzero_application_address`. The service client needs the role `application_owner`.
 
 ## Example
 
 ```hcl
 resource "authzero_domain" "own" {
-  tenant = "production"
-  domain = "auth.example.com"
+  application = "production"
+  domain      = "auth.example.com"
 }
 
 output "records" {
@@ -26,8 +26,8 @@ output "records" {
 
 ## Required
 
+- `application` (text) The name of the application, the first part of its built-in address.
 - `domain` (text) The host name, such as `auth.example.com`. A change replaces the domain.
-- `tenant` (text) The name of the tenant, the first part of its built-in address.
 
 ## Outputs
 
@@ -41,5 +41,5 @@ output "records" {
 Something that exists already is never taken over silently. Import it first:
 
 ```bash
-terraform import authzero_domain.NAME TENANT/DOMAIN
+terraform import authzero_domain.NAME APPLICATION/DOMAIN
 ```

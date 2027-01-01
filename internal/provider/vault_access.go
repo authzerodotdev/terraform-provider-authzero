@@ -16,11 +16,11 @@ type vaultAccess struct{ connected }
 func newVaultAccess() resource.Resource { return &vaultAccess{} }
 
 type vaultAccessModel struct {
-	Tenant     types.String `tfsdk:"tenant"`
-	Collection types.String `tfsdk:"collection"`
-	ClientID   types.String `tfsdk:"client_id"`
-	Read       types.Bool   `tfsdk:"read"`
-	Write      types.Bool   `tfsdk:"write"`
+	Application types.String `tfsdk:"application"`
+	Collection  types.String `tfsdk:"collection"`
+	ClientID    types.String `tfsdk:"client_id"`
+	Read        types.Bool   `tfsdk:"read"`
+	Write       types.Bool   `tfsdk:"write"`
 }
 
 func (*vaultAccess) Metadata(_ context.Context, _ resource.MetadataRequest, res *resource.MetadataResponse) {
@@ -31,11 +31,11 @@ func (*vaultAccess) Schema(_ context.Context, _ resource.SchemaRequest, res *res
 	res.Schema = schema.Schema{
 		MarkdownDescription: "What a service may do by itself with the secrets of a collection.",
 		Attributes: map[string]schema.Attribute{
-			"tenant":     tenantAttribute(),
-			"collection": fixedName("The name of the collection. A change takes the access to the old collection away."),
-			"client_id":  fixedName("The client ID of the application. It needs the grant type `client_credentials` and belongs to no organization. A change takes the access away from the old application."),
-			"read":       schema.BoolAttribute{Required: true, MarkdownDescription: "Whether it may list the secrets and read their values. It never reads a secret for Relay."},
-			"write":      schema.BoolAttribute{Required: true, MarkdownDescription: "Whether it may store and delete secrets. This does not include reading."},
+			"application": applicationAttribute(),
+			"collection":  fixedName("The name of the collection. A change takes the access to the old collection away."),
+			"client_id":   fixedName("The client ID of the client. It needs the grant type `client_credentials` and belongs to no tenant. A change takes the access away from the old client."),
+			"read":        schema.BoolAttribute{Required: true, MarkdownDescription: "Whether it may list the secrets and read their values. It never reads a secret for Relay."},
+			"write":       schema.BoolAttribute{Required: true, MarkdownDescription: "Whether it may store and delete secrets. This does not include reading."},
 		},
 	}
 }
@@ -54,9 +54,9 @@ func (v *vaultAccess) Create(ctx context.Context, req resource.CreateRequest, re
 	if res.Diagnostics.HasError() {
 		return
 	}
-	_, exists, err := v.client.VaultAccess(ctx, plan.Tenant.ValueString(), plan.Collection.ValueString(), plan.ClientID.ValueString())
+	_, exists, err := v.client.VaultAccess(ctx, plan.Application.ValueString(), plan.Collection.ValueString(), plan.ClientID.ValueString())
 	if err == nil && exists {
-		res.Diagnostics.AddAttributeError(path.Root("client_id"), "The service has access to this collection already", "To manage it here, import it with TENANT/COLLECTION/CLIENT_ID.")
+		res.Diagnostics.AddAttributeError(path.Root("client_id"), "The service has access to this collection already", "To manage it here, import it with APPLICATION/COLLECTION/CLIENT_ID.")
 		return
 	}
 	if err == nil {
@@ -70,7 +70,7 @@ func (v *vaultAccess) Create(ctx context.Context, req resource.CreateRequest, re
 }
 
 func (v *vaultAccess) set(ctx context.Context, plan vaultAccessModel) error {
-	_, err := v.client.SetVaultAccess(ctx, plan.Tenant.ValueString(), plan.Collection.ValueString(), api.VaultAccess{ClientID: plan.ClientID.ValueString(), Read: plan.Read.ValueBool(), Write: plan.Write.ValueBool()})
+	_, err := v.client.SetVaultAccess(ctx, plan.Application.ValueString(), plan.Collection.ValueString(), api.VaultAccess{ClientID: plan.ClientID.ValueString(), Read: plan.Read.ValueBool(), Write: plan.Write.ValueBool()})
 	return err
 }
 
@@ -80,7 +80,7 @@ func (v *vaultAccess) Read(ctx context.Context, req resource.ReadRequest, res *r
 	if res.Diagnostics.HasError() {
 		return
 	}
-	now, found, err := v.client.VaultAccess(ctx, state.Tenant.ValueString(), state.Collection.ValueString(), state.ClientID.ValueString())
+	now, found, err := v.client.VaultAccess(ctx, state.Application.ValueString(), state.Collection.ValueString(), state.ClientID.ValueString())
 	switch {
 	case err != nil:
 		res.Diagnostics.AddError(failed, err.Error())
@@ -111,11 +111,11 @@ func (v *vaultAccess) Delete(ctx context.Context, req resource.DeleteRequest, re
 	if res.Diagnostics.HasError() {
 		return
 	}
-	if err := v.client.DeleteVaultAccess(ctx, state.Tenant.ValueString(), state.Collection.ValueString(), state.ClientID.ValueString()); err != nil {
+	if err := v.client.DeleteVaultAccess(ctx, state.Application.ValueString(), state.Collection.ValueString(), state.ClientID.ValueString()); err != nil {
 		res.Diagnostics.AddError(failed, err.Error())
 	}
 }
 
 func (*vaultAccess) ImportState(ctx context.Context, req resource.ImportStateRequest, res *resource.ImportStateResponse) {
-	importPair(ctx, part{"collection", collectionName}, part{"client_id", clientID}, "TENANT/COLLECTION/CLIENT_ID", req, res)
+	importPair(ctx, part{"collection", collectionName}, part{"client_id", clientID}, "APPLICATION/COLLECTION/CLIENT_ID", req, res)
 }

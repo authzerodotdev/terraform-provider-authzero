@@ -1,0 +1,16 @@
+{
+  "language": "authzero.tool/v1",
+  "name": "get_issue",
+  "title": "Look up an issue",
+  "says": "The title and the state of one issue.",
+  "inputs": {
+    "number": { "type": "text", "says": "The number of the issue" }
+  },
+  "steps": [
+    { "id": "issue", "call": { "operation": "getIssue", "path": { "number": { "input": "number" } } } }
+  ],
+  "output": {
+    "title": { "answer": "issue", "at": "/title" },
+    "state": { "answer": "issue", "at": "/state" }
+  }
+}

@@ -19,7 +19,7 @@ type RelayRule struct {
 type RelayPermission struct {
 	Name        string      `json:"name"`
 	Description string      `json:"description"`
-	Rules       []RelayRule `json:"rules"`
+	Rules       []RelayRule `json:"rules,omitempty"`
 }
 
 type RelaySecret struct {
@@ -28,10 +28,26 @@ type RelaySecret struct {
 	Owner      string `json:"owner,omitempty"`
 }
 
+type RelayToken struct {
+	API    string   `json:"api"`
+	Scopes []string `json:"scopes"`
+}
+
+type RelaySignIn struct {
+	TokenURL   string   `json:"token_url"`
+	Collection string   `json:"collection"`
+	Name       string   `json:"name"`
+	Scopes     []string `json:"scopes,omitempty"`
+	Resource   string   `json:"resource,omitempty"`
+}
+
 type RelaySource struct {
 	Secret  *RelaySecret `json:"secret,omitempty"`
 	Service *string      `json:"service,omitempty"`
 	Recipe  *string      `json:"recipe,omitempty"`
+	Token   *RelayToken  `json:"token,omitempty"`
+	Client  *RelaySignIn `json:"client,omitempty"`
+	None    *bool        `json:"none,omitempty"`
 }
 
 type RelayClient struct {
@@ -52,7 +68,10 @@ type Route struct {
 	Permissions []RelayPermission `json:"permissions"`
 	Clients     []RelayClient     `json:"clients"`
 	Data        string            `json:"data_protection"`
+	Answers     string            `json:"answer_protection"`
+	Orders      string            `json:"answer_instructions"`
 	Signed      bool              `json:"signed"`
+	Speaks      string            `json:"speaks"`
 }
 
 type NewRoute struct {
@@ -63,6 +82,9 @@ type NewRoute struct {
 	Server      string            `json:"server"`
 	Permissions []RelayPermission `json:"permissions"`
 	Data        string            `json:"data_protection,omitempty"`
+	Answers     string            `json:"answer_protection,omitempty"`
+	Orders      string            `json:"answer_instructions,omitempty"`
+	Speaks      string            `json:"speaks,omitempty"`
 }
 
 type RouteChanges struct {
@@ -72,32 +94,34 @@ type RouteChanges struct {
 	Paused      *bool             `json:"paused,omitempty"`
 	Permissions []RelayPermission `json:"permissions,omitempty"`
 	Data        *string           `json:"data_protection,omitempty"`
+	Answers     *string           `json:"answer_protection,omitempty"`
+	Orders      *string           `json:"answer_instructions,omitempty"`
 }
 
-func (c *Client) CreateRoute(ctx context.Context, tenant string, in NewRoute) (Route, error) {
+func (c *Caller) CreateRoute(ctx context.Context, application string, in NewRoute) (Route, error) {
 	var out Route
-	err := c.inTenant(ctx, http.MethodPost, tenant, "/relay/routes", in, &out)
+	err := c.inApplication(ctx, http.MethodPost, application, "/relay/routes", in, &out)
 	return out, err
 }
 
-func (c *Client) Route(ctx context.Context, tenant, key string) (Route, bool, error) {
+func (c *Caller) Route(ctx context.Context, application, key string) (Route, bool, error) {
 	var out Route
-	err := c.inTenant(ctx, http.MethodGet, tenant, route(key), nil, &out)
+	err := c.inApplication(ctx, http.MethodGet, application, route(key), nil, &out)
 	return found(out, "", err, routeNotFound)
 }
 
-func (c *Client) ChangeRoute(ctx context.Context, tenant, key string, in RouteChanges) (Route, error) {
+func (c *Caller) ChangeRoute(ctx context.Context, application, key string, in RouteChanges) (Route, error) {
 	var out Route
-	err := c.inTenant(ctx, http.MethodPatch, tenant, route(key), in, &out)
+	err := c.inApplication(ctx, http.MethodPatch, application, route(key), in, &out)
 	return out, err
 }
 
-func (c *Client) DeleteRoute(ctx context.Context, tenant, key string) error {
-	return gone(c.inTenant(ctx, http.MethodDelete, tenant, route(key), nil, nil), routeNotFound)
+func (c *Caller) DeleteRoute(ctx context.Context, application, key string) error {
+	return gone(c.inApplication(ctx, http.MethodDelete, application, route(key), nil, nil), routeNotFound)
 }
 
-func (c *Client) RelayClient(ctx context.Context, tenant, key, clientID string) (RelayClient, bool, error) {
-	r, ok, err := c.Route(ctx, tenant, key)
+func (c *Caller) RelayClient(ctx context.Context, application, key, clientID string) (RelayClient, bool, error) {
+	r, ok, err := c.Route(ctx, application, key)
 	if err != nil || !ok {
 		return RelayClient{}, false, err
 	}
@@ -105,16 +129,16 @@ func (c *Client) RelayClient(ctx context.Context, tenant, key, clientID string) 
 	return one, ok, nil
 }
 
-func (c *Client) SetRelayClient(ctx context.Context, tenant, key string, in RelayClient) (RelayClient, error) {
+func (c *Caller) SetRelayClient(ctx context.Context, application, key string, in RelayClient) (RelayClient, error) {
 	var out RelayClient
 	address := relayClient(key, in.ClientID)
 	in.ClientID = ""
-	err := c.inTenant(ctx, http.MethodPut, tenant, address, in, &out)
+	err := c.inApplication(ctx, http.MethodPut, application, address, in, &out)
 	return out, err
 }
 
-func (c *Client) DeleteRelayClient(ctx context.Context, tenant, key, clientID string) error {
-	return gone(c.inTenant(ctx, http.MethodDelete, tenant, relayClient(key, clientID), nil, nil), routeNotFound, clientNotListed)
+func (c *Caller) DeleteRelayClient(ctx context.Context, application, key, clientID string) error {
+	return gone(c.inApplication(ctx, http.MethodDelete, application, relayClient(key, clientID), nil, nil), routeNotFound, clientNotListed)
 }
 
 func route(key string) string { return "/relay/routes/" + url.PathEscape(key) }

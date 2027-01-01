@@ -19,7 +19,7 @@ type role struct{ connected }
 func newRole() resource.Resource { return &role{} }
 
 type roleModel struct {
-	Tenant      types.String `tfsdk:"tenant"`
+	Application types.String `tfsdk:"application"`
 	Name        types.String `tfsdk:"name"`
 	Description types.String `tfsdk:"description"`
 	Permissions types.Set    `tfsdk:"permissions"`
@@ -31,9 +31,9 @@ func (*role) Metadata(_ context.Context, _ resource.MetadataRequest, res *resour
 
 func (*role) Schema(_ context.Context, _ resource.SchemaRequest, res *resource.SchemaResponse) {
 	res.Schema = schema.Schema{
-		MarkdownDescription: "A role of a tenant: a name for a list of permissions. People and services hold it in an organization. Who holds it is not in the file.",
+		MarkdownDescription: "A role of an application: a name for a list of permissions. People and services hold it in a tenant. Who holds it is not in the file.",
 		Attributes: map[string]schema.Attribute{
-			"tenant":      tenantAttribute(),
+			"application": applicationAttribute(),
 			"name":        fixedName("The name of the role, such as `editor`. A change replaces the role, and everybody who holds the old one loses it."),
 			"description": optionalText("What the role is for."),
 			"permissions": listAttribute("The names of the permissions. A change counts for everybody who holds the role from their next request."),
@@ -57,16 +57,16 @@ func (r *role) Create(ctx context.Context, req resource.CreateRequest, res *reso
 	if res.Diagnostics.HasError() {
 		return
 	}
-	made, err := r.client.CreateRole(ctx, plan.Tenant.ValueString(), in)
+	made, err := r.client.CreateRole(ctx, plan.Application.ValueString(), in)
 	if api.HasCode(err, "role_exists") {
-		res.Diagnostics.AddAttributeError(path.Root("name"), "The tenant has this role already", "To manage it here, import it with TENANT/NAME.")
+		res.Diagnostics.AddAttributeError(path.Root("name"), "The application has this role already", "To manage it here, import it with APPLICATION/NAME.")
 		return
 	}
 	if err != nil {
 		res.Diagnostics.AddError(failed, err.Error())
 		return
 	}
-	res.Diagnostics.Append(res.State.Set(ctx, roleState(plan.Tenant, made))...)
+	res.Diagnostics.Append(res.State.Set(ctx, roleState(plan.Application, made))...)
 }
 
 func (r *role) Read(ctx context.Context, req resource.ReadRequest, res *resource.ReadResponse) {
@@ -75,14 +75,14 @@ func (r *role) Read(ctx context.Context, req resource.ReadRequest, res *resource
 	if res.Diagnostics.HasError() {
 		return
 	}
-	now, found, err := r.client.Role(ctx, state.Tenant.ValueString(), state.Name.ValueString())
+	now, found, err := r.client.Role(ctx, state.Application.ValueString(), state.Name.ValueString())
 	switch {
 	case err != nil:
 		res.Diagnostics.AddError(failed, err.Error())
 	case !found:
 		res.State.RemoveResource(ctx)
 	default:
-		res.Diagnostics.Append(res.State.Set(ctx, roleState(state.Tenant, now))...)
+		res.Diagnostics.Append(res.State.Set(ctx, roleState(state.Application, now))...)
 	}
 }
 
@@ -94,12 +94,12 @@ func (r *role) Update(ctx context.Context, req resource.UpdateRequest, res *reso
 	if res.Diagnostics.HasError() {
 		return
 	}
-	now, err := r.client.ChangeRole(ctx, plan.Tenant.ValueString(), plan.Name.ValueString(), in)
+	now, err := r.client.ChangeRole(ctx, plan.Application.ValueString(), plan.Name.ValueString(), in)
 	if err != nil {
 		res.Diagnostics.AddError(failed, err.Error())
 		return
 	}
-	res.Diagnostics.Append(res.State.Set(ctx, roleState(plan.Tenant, now))...)
+	res.Diagnostics.Append(res.State.Set(ctx, roleState(plan.Application, now))...)
 }
 
 func (r *role) Delete(ctx context.Context, req resource.DeleteRequest, res *resource.DeleteResponse) {
@@ -108,15 +108,15 @@ func (r *role) Delete(ctx context.Context, req resource.DeleteRequest, res *reso
 	if res.Diagnostics.HasError() {
 		return
 	}
-	if err := r.client.DeleteRole(ctx, state.Tenant.ValueString(), state.Name.ValueString()); err != nil {
+	if err := r.client.DeleteRole(ctx, state.Application.ValueString(), state.Name.ValueString()); err != nil {
 		res.Diagnostics.AddError(failed, err.Error())
 	}
 }
 
 func (*role) ImportState(ctx context.Context, req resource.ImportStateRequest, res *resource.ImportStateResponse) {
-	importInto(ctx, "name", "TENANT/NAME", roleName, req, res)
+	importInto(ctx, "name", "APPLICATION/NAME", roleName, req, res)
 }
 
-func roleState(tenant types.String, r api.Role) roleModel {
-	return roleModel{Tenant: tenant, Name: types.StringValue(r.Name), Description: textOrNull(r.Description), Permissions: setOf(r.Permissions)}
+func roleState(application types.String, r api.Role) roleModel {
+	return roleModel{Application: application, Name: types.StringValue(r.Name), Description: textOrNull(r.Description), Permissions: setOf(r.Permissions)}
 }

@@ -1,6 +1,6 @@
 resource "authzero_domain" "own" {
-  tenant = "production"
-  domain = "auth.example.com"
+  application = "production"
+  domain      = "auth.example.com"
 }
 
 output "records" {

@@ -44,7 +44,7 @@ type assertionClaims struct {
 	ExpiresAt int64  `json:"exp"`
 }
 
-func (c *Client) proof(method, address, token string) (string, error) {
+func (c *Caller) proof(method, address, token string) (string, error) {
 	endpoint, _, _ := strings.Cut(address, "?")
 	claims := proofClaims{Method: method, URL: endpoint, ID: rand.Text(), IssuedAt: c.now().Unix()}
 	if token != "" {
@@ -54,7 +54,7 @@ func (c *Client) proof(method, address, token string) (string, error) {
 	return c.binding.sign("dpop+jwt", true, claims)
 }
 
-func (c *Client) access(ctx context.Context, refused string) (string, error) {
+func (c *Caller) access(ctx context.Context, refused string) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.token.value != "" && c.token.value != refused && c.now().Before(c.token.until) {
@@ -77,7 +77,7 @@ type authorizationServer struct {
 	TokenEndpoint string `json:"token_endpoint"`
 }
 
-func (c *Client) discover(ctx context.Context) (*authorizationServer, error) {
+func (c *Caller) discover(ctx context.Context) (*authorizationServer, error) {
 	var resource struct {
 		Resource string   `json:"resource"`
 		Servers  []string `json:"authorization_servers"`
@@ -103,7 +103,7 @@ func (c *Client) discover(ctx context.Context) (*authorizationServer, error) {
 	return &server, nil
 }
 
-func (c *Client) document(ctx context.Context, address string, into any) error {
+func (c *Caller) document(ctx context.Context, address string, into any) error {
 	res, err := c.send(ctx, func() (*http.Request, error) {
 		return http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	})
@@ -116,7 +116,7 @@ func (c *Client) document(ctx context.Context, address string, into any) error {
 	return nil
 }
 
-func (c *Client) signIn(ctx context.Context) (accessToken, error) {
+func (c *Caller) signIn(ctx context.Context) (accessToken, error) {
 	res, err := c.send(ctx, func() (*http.Request, error) { return c.tokenRequest(ctx) })
 	if err != nil {
 		return accessToken{}, err
@@ -135,7 +135,7 @@ func (c *Client) signIn(ctx context.Context) (accessToken, error) {
 	return accessToken{answer.Token, c.now().Add(time.Duration(answer.ExpiresIn)*time.Second - renewBefore)}, nil
 }
 
-func (c *Client) tokenRequest(ctx context.Context) (*http.Request, error) {
+func (c *Caller) tokenRequest(ctx context.Context) (*http.Request, error) {
 	now := c.now()
 	assertion, err := c.key.sign("JWT", false, assertionClaims{
 		Issuer: c.clientID, Subject: c.clientID, Audience: c.server.Issuer, ID: rand.Text(), IssuedAt: now.Unix(), ExpiresAt: now.Add(assertionLife).Unix(),
@@ -160,7 +160,7 @@ func (c *Client) tokenRequest(ctx context.Context) (*http.Request, error) {
 	return r, nil
 }
 
-func (c *Client) refusedSignIn(res answer) error {
+func (c *Caller) refusedSignIn(res answer) error {
 	var refusal struct {
 		Error       string `json:"error"`
 		Description string `json:"error_description"`

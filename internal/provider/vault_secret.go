@@ -24,7 +24,7 @@ import (
 
 var (
 	secretName  = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,127}$`)
-	attachments = []string{"bearer", "header", "basic"}
+	attachments = []string{"bearer", "header", "basic", "aws_v4"}
 )
 
 type vaultSecret struct{ connected }
@@ -32,14 +32,14 @@ type vaultSecret struct{ connected }
 func newVaultSecret() resource.Resource { return &vaultSecret{} }
 
 type vaultSecretModel struct {
-	Tenant         types.String `tfsdk:"tenant"`
-	Collection     types.String `tfsdk:"collection"`
-	Name           types.String `tfsdk:"name"`
-	OrganizationID types.String `tfsdk:"organization_id"`
-	Value          types.String `tfsdk:"value"`
-	ValueVersion   types.String `tfsdk:"value_version"`
-	ExpiresAt      types.String `tfsdk:"expires_at"`
-	Relay          *relayUse    `tfsdk:"relay"`
+	Application  types.String `tfsdk:"application"`
+	Collection   types.String `tfsdk:"collection"`
+	Name         types.String `tfsdk:"name"`
+	TenantID     types.String `tfsdk:"tenant_id"`
+	Value        types.String `tfsdk:"value"`
+	ValueVersion types.String `tfsdk:"value_version"`
+	ExpiresAt    types.String `tfsdk:"expires_at"`
+	Relay        *relayUse    `tfsdk:"relay"`
 }
 
 type relayUse struct {
@@ -48,6 +48,9 @@ type relayUse struct {
 	Header   types.String `tfsdk:"header"`
 	Prefix   types.String `tfsdk:"prefix"`
 	Username types.String `tfsdk:"username"`
+	KeyID    types.String `tfsdk:"key_id"`
+	Region   types.String `tfsdk:"region"`
+	Service  types.String `tfsdk:"service"`
 }
 
 func (*vaultSecret) Metadata(_ context.Context, _ resource.MetadataRequest, res *resource.MetadataResponse) {
@@ -55,20 +58,20 @@ func (*vaultSecret) Metadata(_ context.Context, _ resource.MetadataRequest, res 
 }
 
 func (*vaultSecret) Schema(_ context.Context, _ resource.SchemaRequest, res *resource.SchemaResponse) {
-	organization := optionalText("The ID of the organization that the secret belongs to. Without it, the secret belongs to the tenant. A change replaces the secret.")
-	organization.PlanModifiers = []planmodifier.String{stringplanmodifier.RequiresReplace()}
+	tenant := optionalText("The ID of the tenant that the secret belongs to. Without it, the secret belongs to the application. A change replaces the secret.")
+	tenant.PlanModifiers = []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	expires := optionalText("When the value stops working, in UTC, such as `2027-01-31T00:00:00Z`. Services do not get it after that.")
 	expires.Validators = []validator.String{canonicalTime{}}
 	header := optionalText("The name of the header, such as `X-Api-Key`. Only with `header`.")
 	header.Validators = append(header.Validators, canonicalHeader{})
 	res.Schema = schema.Schema{
-		MarkdownDescription: "A secret in the Vault that belongs to the tenant or to an organization. Secrets of people are not in a file. " +
+		MarkdownDescription: "A secret in the Vault that belongs to the application or to a tenant. Secrets of people are not in a file. " +
 			"Terraform does not read the value back: if somebody replaces it in the console, the new value stays until `value_version` changes.",
 		Attributes: map[string]schema.Attribute{
-			"tenant":          tenantAttribute(),
-			"collection":      fixedName("The name of the collection. A change replaces the secret."),
-			"name":            fixedName("The name of the secret, such as `github-token`: lowercase letters, digits, hyphens, dots and underscores. Names are not encrypted. A change replaces the secret."),
-			"organization_id": organization,
+			"application": applicationAttribute(),
+			"collection":  fixedName("The name of the collection. A change replaces the secret."),
+			"name":        fixedName("The name of the secret, such as `github-token`: lowercase letters, digits, hyphens, dots and underscores. Names are not encrypted. A change replaces the secret."),
+			"tenant_id":   tenant,
 			"value": schema.StringAttribute{
 				Optional: true, WriteOnly: true, Sensitive: true,
 				MarkdownDescription: "The secret itself. Terraform does not store it, so it needs Terraform 1.11 or OpenTofu 1.11, or a later one. It is needed when the secret is created and whenever something about it changes, because AuthZero saves them together.",
@@ -89,12 +92,15 @@ func (*vaultSecret) Schema(_ context.Context, _ resource.SchemaRequest, res *res
 					},
 					"attach": schema.StringAttribute{
 						Optional: true, Computed: true, Default: stringdefault.StaticString(attachments[0]),
-						MarkdownDescription: "How the secret is sent: `bearer` as a bearer token, `header` in a header of your choice, or `basic` as a password. The default is `bearer`.",
+						MarkdownDescription: "How the secret is sent: `bearer` as a bearer token, `header` in a header of your choice, or `basic` as a password. With `aws_v4` it is not sent: Relay signs each request with it (AWS Signature Version 4). The default is `bearer`.",
 						Validators:          []validator.String{stringvalidator.OneOf(attachments...)},
 					},
 					"header":   header,
 					"prefix":   optionalText("A word before the secret, such as `Token`. Only with `header`."),
 					"username": optionalText("The user name. Only with `basic`."),
+					"key_id":   optionalText("The ID of the access key. The secret is the secret access key. Only with `aws_v4`."),
+					"region":   optionalText("The region of the service, such as `eu-central-1`. Only with `aws_v4`."),
+					"service":  optionalText("The name of the service in the signature, such as `s3`. Only with `aws_v4`."),
 				},
 			},
 		},
@@ -112,7 +118,7 @@ func (*vaultSecret) ModifyPlan(ctx context.Context, req resource.ModifyPlanReque
 		res.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("relay"), &before)...)
 		res.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("relay"), &after)...)
 	}
-	ending := ends(ctx, req, res, "collection", "name", "organization_id") || (!before.IsNull() && after.IsNull())
+	ending := ends(ctx, req, res, "collection", "name", "tenant_id") || (!before.IsNull() && after.IsNull())
 	if ending {
 		var name types.String
 		res.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("name"), &name)...)
@@ -141,13 +147,13 @@ func valueIsThere(value types.String, diags *diag.Diagnostics) {
 }
 
 func (m vaultSecretModel) ref() api.SecretRef {
-	return api.SecretRef{Collection: m.Collection.ValueString(), Name: m.Name.ValueString(), OrganizationID: m.OrganizationID.ValueString()}
+	return api.SecretRef{Collection: m.Collection.ValueString(), Name: m.Name.ValueString(), TenantID: m.TenantID.ValueString()}
 }
 
 func (m vaultSecretModel) with(value types.String) api.NewValue {
 	in := api.NewValue{Value: value.ValueString(), ExpiresAt: m.ExpiresAt.ValueStringPointer()}
 	if r := m.Relay; r != nil {
-		in.Relay = &api.RelayUse{Server: r.Server.ValueString(), Attach: r.Attach.ValueString(), Header: r.Header.ValueString(), Prefix: r.Prefix.ValueString(), Username: r.Username.ValueString()}
+		in.Relay = &api.RelayUse{Server: r.Server.ValueString(), Attach: r.Attach.ValueString(), Header: r.Header.ValueString(), Prefix: r.Prefix.ValueString(), Username: r.Username.ValueString(), KeyID: r.KeyID.ValueString(), Region: r.Region.ValueString(), Service: r.Service.ValueString()}
 	}
 	return in
 }
@@ -160,7 +166,7 @@ func (v *vaultSecret) Create(ctx context.Context, req resource.CreateRequest, re
 	if valueIsThere(value, &res.Diagnostics); res.Diagnostics.HasError() {
 		return
 	}
-	_, err := v.client.CreateSecret(ctx, plan.Tenant.ValueString(), plan.ref(), plan.with(value))
+	_, err := v.client.CreateSecret(ctx, plan.Application.ValueString(), plan.ref(), plan.with(value))
 	if api.HasCode(err, "version_mismatch") {
 		res.Diagnostics.AddAttributeError(path.Root("name"), "The collection has this secret already", "To manage it here, import it with "+secretForm+".")
 		return
@@ -178,7 +184,7 @@ func (v *vaultSecret) Read(ctx context.Context, req resource.ReadRequest, res *r
 	if res.Diagnostics.HasError() {
 		return
 	}
-	now, found, err := v.client.Secret(ctx, state.Tenant.ValueString(), state.ref())
+	now, found, err := v.client.Secret(ctx, state.Application.ValueString(), state.ref())
 	switch {
 	case err != nil:
 		res.Diagnostics.AddError(failed, err.Error())
@@ -187,7 +193,7 @@ func (v *vaultSecret) Read(ctx context.Context, req resource.ReadRequest, res *r
 	default:
 		state.ExpiresAt, state.Relay = textOrNull(inUTC(now.ExpiresAt)), nil
 		if r := now.Relay; r != nil {
-			state.Relay = &relayUse{Server: types.StringValue(r.Server), Attach: types.StringValue(r.Attach), Header: textOrNull(r.Header), Prefix: textOrNull(r.Prefix), Username: textOrNull(r.Username)}
+			state.Relay = &relayUse{Server: types.StringValue(r.Server), Attach: types.StringValue(r.Attach), Header: textOrNull(r.Header), Prefix: textOrNull(r.Prefix), Username: textOrNull(r.Username), KeyID: textOrNull(r.KeyID), Region: textOrNull(r.Region), Service: textOrNull(r.Service)}
 		}
 		res.Diagnostics.Append(res.State.Set(ctx, state)...)
 	}
@@ -201,7 +207,7 @@ func (v *vaultSecret) Update(ctx context.Context, req resource.UpdateRequest, re
 	if valueIsThere(value, &res.Diagnostics); res.Diagnostics.HasError() {
 		return
 	}
-	if _, err := v.client.ReplaceSecret(ctx, plan.Tenant.ValueString(), plan.ref(), plan.with(value)); err != nil {
+	if _, err := v.client.ReplaceSecret(ctx, plan.Application.ValueString(), plan.ref(), plan.with(value)); err != nil {
 		res.Diagnostics.AddError(failed, err.Error())
 		return
 	}
@@ -214,18 +220,18 @@ func (v *vaultSecret) Delete(ctx context.Context, req resource.DeleteRequest, re
 	if res.Diagnostics.HasError() {
 		return
 	}
-	if err := v.client.DeleteSecret(ctx, state.Tenant.ValueString(), state.ref()); err != nil {
+	if err := v.client.DeleteSecret(ctx, state.Application.ValueString(), state.ref()); err != nil {
 		res.Diagnostics.AddError(failed, err.Error())
 	}
 }
 
-const secretForm = "TENANT/COLLECTION/NAME, or TENANT/COLLECTION/NAME/ORGANIZATION_ID"
+const secretForm = "APPLICATION/COLLECTION/NAME, or APPLICATION/COLLECTION/NAME/TENANT_ID"
 
 func (*vaultSecret) ImportState(ctx context.Context, req resource.ImportStateRequest, res *resource.ImportStateResponse) {
 	id := req.ID
 	if parts := strings.Split(id, "/"); len(parts) == 4 && uuid.MatchString(parts[3]) {
 		id = strings.Join(parts[:3], "/")
-		res.Diagnostics.Append(res.State.SetAttribute(ctx, path.Root("organization_id"), parts[3])...)
+		res.Diagnostics.Append(res.State.SetAttribute(ctx, path.Root("tenant_id"), parts[3])...)
 	}
 	importPair(ctx, part{"collection", collectionName}, part{"name", secretName}, secretForm, resource.ImportStateRequest{ID: id}, res)
 }

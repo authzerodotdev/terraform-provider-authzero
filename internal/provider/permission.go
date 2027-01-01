@@ -20,7 +20,7 @@ type permission struct{ connected }
 func newPermission() resource.Resource { return &permission{} }
 
 type permissionModel struct {
-	Tenant      types.String `tfsdk:"tenant"`
+	Application types.String `tfsdk:"application"`
 	Name        types.String `tfsdk:"name"`
 	Description types.String `tfsdk:"description"`
 }
@@ -31,9 +31,9 @@ func (*permission) Metadata(_ context.Context, _ resource.MetadataRequest, res *
 
 func (*permission) Schema(_ context.Context, _ resource.SchemaRequest, res *resource.SchemaResponse) {
 	res.Schema = schema.Schema{
-		MarkdownDescription: "A permission of a tenant. Roles are made of permissions.",
+		MarkdownDescription: "A permission of an application. Roles are made of permissions.",
 		Attributes: map[string]schema.Attribute{
-			"tenant":      tenantAttribute(),
+			"application": applicationAttribute(),
 			"name":        fixedName("What is allowed, as `namespace:action`, such as `documents:read`. The namespaces `op` and `authzero` are reserved. A change replaces the permission, and every role loses the old one."),
 			"description": optionalText("What the permission means, for the people who build roles."),
 		},
@@ -49,7 +49,7 @@ func (p *permission) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequ
 	if res.Diagnostics.HasError() {
 		return
 	}
-	roles, err := p.client.RolesWith(ctx, state.Tenant.ValueString(), state.Name.ValueString())
+	roles, err := p.client.RolesWith(ctx, state.Application.ValueString(), state.Name.ValueString())
 	if err != nil {
 		res.Diagnostics.AddError(failed, err.Error())
 		return
@@ -65,9 +65,9 @@ func (p *permission) Create(ctx context.Context, req resource.CreateRequest, res
 	if res.Diagnostics.HasError() {
 		return
 	}
-	_, exists, err := p.client.Permission(ctx, plan.Tenant.ValueString(), plan.Name.ValueString())
+	_, exists, err := p.client.Permission(ctx, plan.Application.ValueString(), plan.Name.ValueString())
 	if err == nil && exists {
-		res.Diagnostics.AddAttributeError(path.Root("name"), "The tenant has this permission already", "To manage it here, import it with TENANT/NAME.")
+		res.Diagnostics.AddAttributeError(path.Root("name"), "The application has this permission already", "To manage it here, import it with APPLICATION/NAME.")
 		return
 	}
 	if err == nil {
@@ -81,7 +81,7 @@ func (p *permission) Create(ctx context.Context, req resource.CreateRequest, res
 }
 
 func (p *permission) define(ctx context.Context, plan permissionModel) error {
-	_, err := p.client.DefinePermission(ctx, plan.Tenant.ValueString(), api.Permission{Name: plan.Name.ValueString(), Description: plan.Description.ValueString()})
+	_, err := p.client.DefinePermission(ctx, plan.Application.ValueString(), api.Permission{Name: plan.Name.ValueString(), Description: plan.Description.ValueString()})
 	return err
 }
 
@@ -91,7 +91,7 @@ func (p *permission) Read(ctx context.Context, req resource.ReadRequest, res *re
 	if res.Diagnostics.HasError() {
 		return
 	}
-	now, found, err := p.client.Permission(ctx, state.Tenant.ValueString(), state.Name.ValueString())
+	now, found, err := p.client.Permission(ctx, state.Application.ValueString(), state.Name.ValueString())
 	switch {
 	case err != nil:
 		res.Diagnostics.AddError(failed, err.Error())
@@ -122,11 +122,11 @@ func (p *permission) Delete(ctx context.Context, req resource.DeleteRequest, res
 	if res.Diagnostics.HasError() {
 		return
 	}
-	if err := p.client.DeletePermission(ctx, state.Tenant.ValueString(), state.Name.ValueString()); err != nil {
+	if err := p.client.DeletePermission(ctx, state.Application.ValueString(), state.Name.ValueString()); err != nil {
 		res.Diagnostics.AddError(failed, err.Error())
 	}
 }
 
 func (*permission) ImportState(ctx context.Context, req resource.ImportStateRequest, res *resource.ImportStateResponse) {
-	importInto(ctx, "name", "TENANT/NAME", permissionName, req, res)
+	importInto(ctx, "name", "APPLICATION/NAME", permissionName, req, res)
 }

@@ -21,7 +21,7 @@ type domain struct{ connected }
 func newDomain() resource.Resource { return &domain{} }
 
 type domainModel struct {
-	Tenant      types.String `tfsdk:"tenant"`
+	Application types.String `tfsdk:"application"`
 	Domain      types.String `tfsdk:"domain"`
 	RecordName  types.String `tfsdk:"record_name"`
 	RecordValue types.String `tfsdk:"record_value"`
@@ -41,9 +41,9 @@ func fixedDomain(description string) schema.StringAttribute {
 
 func (*domain) Schema(_ context.Context, _ resource.SchemaRequest, res *resource.SchemaResponse) {
 	res.Schema = schema.Schema{
-		MarkdownDescription: "A domain of your own for a tenant. Create the two DNS records from its outputs, prove it with `authzero_domain_verification`, and use it with `authzero_tenant_address`. The service client needs the role `tenant_owner`.",
+		MarkdownDescription: "A domain of your own for an application. Create the two DNS records from its outputs, prove it with `authzero_domain_verification`, and use it with `authzero_application_address`. The service client needs the role `application_owner`.",
 		Attributes: map[string]schema.Attribute{
-			"tenant":       tenantAttribute(),
+			"application":  applicationAttribute(),
 			"domain":       fixedDomain("The host name, such as `auth.example.com`. A change replaces the domain."),
 			"record_name":  givenOut("The name of the TXT record that proves the domain."),
 			"record_value": givenOut("The value of that TXT record."),
@@ -59,16 +59,16 @@ func (d *domain) Create(ctx context.Context, req resource.CreateRequest, res *re
 	if res.Diagnostics.HasError() {
 		return
 	}
-	made, err := d.client.AddDomain(ctx, plan.Tenant.ValueString(), plan.Domain.ValueString())
+	made, err := d.client.AddDomain(ctx, plan.Application.ValueString(), plan.Domain.ValueString())
 	if api.HasCode(err, "domain_exists") {
-		res.Diagnostics.AddAttributeError(path.Root("domain"), "The tenant has this domain already", "To manage it here, import it with TENANT/DOMAIN.")
+		res.Diagnostics.AddAttributeError(path.Root("domain"), "The application has this domain already", "To manage it here, import it with APPLICATION/DOMAIN.")
 		return
 	}
 	if err != nil {
 		res.Diagnostics.AddError(failed, err.Error())
 		return
 	}
-	res.Diagnostics.Append(res.State.Set(ctx, domainState(plan.Tenant, made))...)
+	res.Diagnostics.Append(res.State.Set(ctx, domainState(plan.Application, made))...)
 }
 
 func (d *domain) Read(ctx context.Context, req resource.ReadRequest, res *resource.ReadResponse) {
@@ -77,14 +77,14 @@ func (d *domain) Read(ctx context.Context, req resource.ReadRequest, res *resour
 	if res.Diagnostics.HasError() {
 		return
 	}
-	now, found, err := d.client.Domain(ctx, state.Tenant.ValueString(), state.Domain.ValueString())
+	now, found, err := d.client.Domain(ctx, state.Application.ValueString(), state.Domain.ValueString())
 	switch {
 	case err != nil:
 		res.Diagnostics.AddError(failed, err.Error())
 	case !found:
 		res.State.RemoveResource(ctx)
 	default:
-		res.Diagnostics.Append(res.State.Set(ctx, domainState(state.Tenant, now))...)
+		res.Diagnostics.Append(res.State.Set(ctx, domainState(state.Application, now))...)
 	}
 }
 
@@ -96,10 +96,10 @@ func (d *domain) Delete(ctx context.Context, req resource.DeleteRequest, res *re
 	if res.Diagnostics.HasError() {
 		return
 	}
-	err := d.client.RemoveDomain(ctx, state.Tenant.ValueString(), state.Domain.ValueString())
+	err := d.client.RemoveDomain(ctx, state.Application.ValueString(), state.Domain.ValueString())
 	if api.HasCode(err, "domain_in_use") {
 		res.Diagnostics.AddAttributeError(path.Root("domain"), "The domain is still in use",
-			state.Domain.ValueString()+" is the address of the tenant, or was in the last 30 days, and tokens from there are still renewed. Move the tenant to another address, wait 30 days, and remove the domain then.")
+			state.Domain.ValueString()+" is the address of the application, or was in the last 30 days, and tokens from there are still renewed. Move the application to another address, wait 30 days, and remove the domain then.")
 		return
 	}
 	if err != nil {
@@ -108,12 +108,12 @@ func (d *domain) Delete(ctx context.Context, req resource.DeleteRequest, res *re
 }
 
 func (*domain) ImportState(ctx context.Context, req resource.ImportStateRequest, res *resource.ImportStateResponse) {
-	importInto(ctx, "domain", "TENANT/DOMAIN", hostName, req, res)
+	importInto(ctx, "domain", "APPLICATION/DOMAIN", hostName, req, res)
 }
 
-func domainState(tenant types.String, d api.Domain) domainModel {
+func domainState(application types.String, d api.Domain) domainModel {
 	return domainModel{
-		Tenant: tenant, Domain: types.StringValue(d.Domain), RecordName: types.StringValue(d.RecordName), RecordValue: types.StringValue(d.RecordValue),
+		Application: application, Domain: types.StringValue(d.Domain), RecordName: types.StringValue(d.RecordName), RecordValue: types.StringValue(d.RecordValue),
 		Target: types.StringValue(d.Target), State: types.StringValue(d.State),
 	}
 }

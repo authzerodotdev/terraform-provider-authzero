@@ -1,5 +1,5 @@
 resource "authzero_permission" "read" {
-  tenant      = "production"
+  application = "production"
   name        = "orders:read"
   description = "See orders"
 }

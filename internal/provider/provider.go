@@ -56,7 +56,7 @@ func (p *authzero) Metadata(_ context.Context, _ provider.MetadataRequest, res *
 
 func (p *authzero) Schema(_ context.Context, _ provider.SchemaRequest, res *provider.SchemaResponse) {
 	res.Schema = schema.Schema{
-		MarkdownDescription: "Describes a tenant of AuthZero in files. The provider signs in as a service client of your account, with a private key.",
+		MarkdownDescription: "Describes an application of AuthZero in files. The provider signs in as a service client of your organization, with a private key.",
 		Attributes: map[string]schema.Attribute{
 			"url":                 schema.StringAttribute{Optional: true, MarkdownDescription: "The address of the console. `" + envURL + "` works too. The default is `" + api.DefaultURL + "`."},
 			"client_id":           schema.StringAttribute{Optional: true, MarkdownDescription: "The ID of the service client. `" + envClientID + "` works too."},
@@ -157,9 +157,10 @@ func sleep(ctx context.Context, d time.Duration) error {
 
 func (p *authzero) Resources(context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
-		newApplication, newAPI, newServiceAccess, newPermission, newRole, newOrganization, newSecuritySettings,
-		newSSOConnection, newSSODomainVerification, newDomain, newDomainVerification, newTenantAddress,
-		newVaultCollection, newVaultAccess, newVaultSecret, newRelayRoute, newRelayClient, newClearanceRules, newClearanceApplicationRules,
+		newClient, newAPI, newServiceAccess, newServiceRoles, newPermission, newRole, newTenant, newSecuritySettings, newAuditLog,
+		newTenantDomain, newTenantDomainVerification, newTenantDomainPolicy, newDomainPolicy, newConsentPolicy, newPreapproval,
+		newSSOConnection, newSSODomainVerification, newDomain, newDomainVerification, newApplicationAddress,
+		newVaultCollection, newVaultAccess, newVaultSecret, newRelayRoute, newRelayClient, newAPIDescription, newMCPServer, newMCPTool, newClearanceRules, newClearanceClientRules,
 	}
 }
 

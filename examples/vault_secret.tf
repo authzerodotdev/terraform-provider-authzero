@@ -6,7 +6,7 @@ variable "tracker_key" {
 }
 
 resource "authzero_vault_secret" "tracker" {
-  tenant        = "production"
+  application   = "production"
   collection    = authzero_vault_collection.services.name
   name          = "tracker"
   value         = var.tracker_key

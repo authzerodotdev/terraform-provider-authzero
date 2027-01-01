@@ -21,54 +21,78 @@ type proof struct {
 	recordValue string
 }
 
-type subject struct{ tenant, connection, domain string }
+type subject struct{ application, owner, domain string }
 
 type verification struct {
 	connected
 	name   string
+	owner  string
 	schema schema.Schema
-	look   func(ctx context.Context, c *api.Client, s subject) (proof, error)
-	verify func(ctx context.Context, c *api.Client, s subject) error
+	look   func(ctx context.Context, c *api.Caller, s subject) (proof, error)
+	verify func(ctx context.Context, c *api.Caller, s subject) error
 }
 
 func newDomainVerification() resource.Resource {
 	return &verification{
 		name: "authzero_domain_verification",
 		schema: schema.Schema{
-			MarkdownDescription: "The proof that a domain of the tenant is yours. AuthZero looks for the TXT record once in each `apply`, and never waits for it. Removing this resource changes nothing in AuthZero.",
+			MarkdownDescription: "The proof that a domain of the application is yours. AuthZero looks for the TXT record once in each `apply`, and never waits for it. Removing this resource changes nothing in AuthZero.",
 			Attributes: map[string]schema.Attribute{
-				"tenant": tenantAttribute(),
-				"domain": fixedDomain("The domain, best as a reference to `authzero_domain`. Let this resource depend on the TXT record."),
+				"application": applicationAttribute(),
+				"domain":      fixedDomain("The domain, best as a reference to `authzero_domain`. Let this resource depend on the TXT record."),
 			},
 		},
-		look: func(ctx context.Context, c *api.Client, s subject) (proof, error) {
-			d, found, err := c.Domain(ctx, s.tenant, s.domain)
-			return proof{"The tenant " + s.tenant, found, d.State == api.DomainVerified, d.RecordName, d.RecordValue}, err
+		look: func(ctx context.Context, c *api.Caller, s subject) (proof, error) {
+			d, found, err := c.Domain(ctx, s.application, s.domain)
+			return proof{"The application " + s.application, found, d.State == api.DomainVerified, d.RecordName, d.RecordValue}, err
 		},
-		verify: func(ctx context.Context, c *api.Client, s subject) error {
-			return c.VerifyDomain(ctx, s.tenant, s.domain)
+		verify: func(ctx context.Context, c *api.Caller, s subject) error {
+			return c.VerifyDomain(ctx, s.application, s.domain)
 		},
 	}
 }
 
 func newSSODomainVerification() resource.Resource {
 	return &verification{
-		name: "authzero_sso_domain_verification",
+		name:  "authzero_sso_domain_verification",
+		owner: "connection_id",
 		schema: schema.Schema{
-			MarkdownDescription: "The proof that an email domain belongs to the company of a single sign-on connection. AuthZero looks for the TXT record once in each `apply`, and never waits for it. Removing this resource changes nothing in AuthZero. A development tenant does not need it.",
+			MarkdownDescription: "The proof that an email domain belongs to the company of a single sign-on connection. AuthZero looks for the TXT record once in each `apply`, and never waits for it. Removing this resource changes nothing in AuthZero. A development application does not need it.",
 			Attributes: map[string]schema.Attribute{
-				"tenant":        tenantAttribute(),
+				"application":   applicationAttribute(),
 				"connection_id": fixedName("The ID of the connection, best as a reference to `authzero_sso_connection`."),
 				"domain":        fixedDomain("One of the domains of the connection. Let this resource depend on its TXT record."),
 			},
 		},
-		look: func(ctx context.Context, c *api.Client, s subject) (proof, error) {
-			one, _, err := c.Connection(ctx, s.tenant, s.connection)
+		look: func(ctx context.Context, c *api.Caller, s subject) (proof, error) {
+			one, _, err := c.Connection(ctx, s.application, s.owner)
 			d, found := one.Domain(s.domain)
-			return proof{"The connection " + s.connection, found, d.State == api.DomainVerified, d.RecordName, d.RecordValue}, err
+			return proof{"The connection " + s.owner, found, d.State == api.DomainVerified, d.RecordName, d.RecordValue}, err
 		},
-		verify: func(ctx context.Context, c *api.Client, s subject) error {
-			return c.VerifyConnectionDomain(ctx, s.tenant, s.connection, s.domain)
+		verify: func(ctx context.Context, c *api.Caller, s subject) error {
+			return c.VerifyConnectionDomain(ctx, s.application, s.owner, s.domain)
+		},
+	}
+}
+
+func newTenantDomainVerification() resource.Resource {
+	return &verification{
+		name:  "authzero_tenant_domain_verification",
+		owner: "tenant_id",
+		schema: schema.Schema{
+			MarkdownDescription: "The proof that an email domain belongs to a tenant. AuthZero looks for the TXT record once in each `apply`, and never waits for it. Removing this resource changes nothing in AuthZero. A development application does not need it.",
+			Attributes: map[string]schema.Attribute{
+				"application": applicationAttribute(),
+				"tenant_id":   fixedName("The ID of the tenant, best as a reference to `authzero_tenant`."),
+				"domain":      fixedDomain("The domain, best as a reference to `authzero_tenant_domain`. Let this resource depend on the TXT record."),
+			},
+		},
+		look: func(ctx context.Context, c *api.Caller, s subject) (proof, error) {
+			d, found, err := c.TenantDomain(ctx, s.application, s.owner, s.domain)
+			return proof{"The tenant " + s.owner, found, d.State == api.DomainVerified, d.RecordName, d.RecordValue}, err
+		},
+		verify: func(ctx context.Context, c *api.Caller, s subject) error {
+			return c.VerifyTenantDomain(ctx, s.application, s.owner, s.domain)
 		},
 	}
 }
@@ -82,13 +106,13 @@ func (v *verification) Schema(_ context.Context, _ resource.SchemaRequest, res *
 }
 
 func (v *verification) subject(ctx context.Context, get func(ctx context.Context, at path.Path, target any) diag.Diagnostics, diags *diag.Diagnostics) subject {
-	var tenant, connection, domain types.String
-	diags.Append(get(ctx, path.Root("tenant"), &tenant)...)
+	var application, owner, domain types.String
+	diags.Append(get(ctx, path.Root("application"), &application)...)
 	diags.Append(get(ctx, path.Root("domain"), &domain)...)
-	if _, ok := v.schema.Attributes["connection_id"]; ok {
-		diags.Append(get(ctx, path.Root("connection_id"), &connection)...)
+	if v.owner != "" {
+		diags.Append(get(ctx, path.Root(v.owner), &owner)...)
 	}
-	return subject{tenant.ValueString(), connection.ValueString(), domain.ValueString()}
+	return subject{application.ValueString(), owner.ValueString(), domain.ValueString()}
 }
 
 func (v *verification) Create(ctx context.Context, req resource.CreateRequest, res *resource.CreateResponse) {

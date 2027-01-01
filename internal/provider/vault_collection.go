@@ -19,7 +19,7 @@ type vaultCollection struct{ connected }
 func newVaultCollection() resource.Resource { return &vaultCollection{} }
 
 type vaultCollectionModel struct {
-	Tenant      types.String `tfsdk:"tenant"`
+	Application types.String `tfsdk:"application"`
 	Name        types.String `tfsdk:"name"`
 	Description types.String `tfsdk:"description"`
 }
@@ -32,7 +32,7 @@ func (*vaultCollection) Schema(_ context.Context, _ resource.SchemaRequest, res 
 	res.Schema = schema.Schema{
 		MarkdownDescription: "A collection of secrets in the Vault. A service gets access to a whole collection. A collection is deleted only when it is empty.",
 		Attributes: map[string]schema.Attribute{
-			"tenant":      tenantAttribute(),
+			"application": applicationAttribute(),
 			"name":        fixedName("The name of the collection, such as `services`: lowercase letters, digits and hyphens. A change replaces the collection."),
 			"description": optionalText("What the secrets are for."),
 		},
@@ -45,16 +45,16 @@ func (v *vaultCollection) Create(ctx context.Context, req resource.CreateRequest
 	if res.Diagnostics.HasError() {
 		return
 	}
-	made, err := v.client.CreateCollection(ctx, plan.Tenant.ValueString(), api.Collection{Name: plan.Name.ValueString(), Description: plan.Description.ValueString()})
+	made, err := v.client.CreateCollection(ctx, plan.Application.ValueString(), api.Collection{Name: plan.Name.ValueString(), Description: plan.Description.ValueString()})
 	if api.HasCode(err, "collection_exists") {
-		res.Diagnostics.AddAttributeError(path.Root("name"), "The tenant has this collection already", "To manage it here, import it with TENANT/NAME.")
+		res.Diagnostics.AddAttributeError(path.Root("name"), "The application has this collection already", "To manage it here, import it with APPLICATION/NAME.")
 		return
 	}
 	if err != nil {
 		res.Diagnostics.AddError(failed, err.Error())
 		return
 	}
-	res.Diagnostics.Append(res.State.Set(ctx, collectionState(plan.Tenant, made))...)
+	res.Diagnostics.Append(res.State.Set(ctx, collectionState(plan.Application, made))...)
 }
 
 func (v *vaultCollection) Read(ctx context.Context, req resource.ReadRequest, res *resource.ReadResponse) {
@@ -63,14 +63,14 @@ func (v *vaultCollection) Read(ctx context.Context, req resource.ReadRequest, re
 	if res.Diagnostics.HasError() {
 		return
 	}
-	now, found, err := v.client.Collection(ctx, state.Tenant.ValueString(), state.Name.ValueString())
+	now, found, err := v.client.Collection(ctx, state.Application.ValueString(), state.Name.ValueString())
 	switch {
 	case err != nil:
 		res.Diagnostics.AddError(failed, err.Error())
 	case !found:
 		res.State.RemoveResource(ctx)
 	default:
-		res.Diagnostics.Append(res.State.Set(ctx, collectionState(state.Tenant, now))...)
+		res.Diagnostics.Append(res.State.Set(ctx, collectionState(state.Application, now))...)
 	}
 }
 
@@ -80,12 +80,12 @@ func (v *vaultCollection) Update(ctx context.Context, req resource.UpdateRequest
 	if res.Diagnostics.HasError() {
 		return
 	}
-	now, err := v.client.DescribeCollection(ctx, plan.Tenant.ValueString(), plan.Name.ValueString(), plan.Description.ValueString())
+	now, err := v.client.DescribeCollection(ctx, plan.Application.ValueString(), plan.Name.ValueString(), plan.Description.ValueString())
 	if err != nil {
 		res.Diagnostics.AddError(failed, err.Error())
 		return
 	}
-	res.Diagnostics.Append(res.State.Set(ctx, collectionState(plan.Tenant, now))...)
+	res.Diagnostics.Append(res.State.Set(ctx, collectionState(plan.Application, now))...)
 }
 
 func (v *vaultCollection) Delete(ctx context.Context, req resource.DeleteRequest, res *resource.DeleteResponse) {
@@ -94,15 +94,15 @@ func (v *vaultCollection) Delete(ctx context.Context, req resource.DeleteRequest
 	if res.Diagnostics.HasError() {
 		return
 	}
-	if err := v.client.DeleteCollection(ctx, state.Tenant.ValueString(), state.Name.ValueString()); err != nil {
+	if err := v.client.DeleteCollection(ctx, state.Application.ValueString(), state.Name.ValueString()); err != nil {
 		res.Diagnostics.AddError(failed, err.Error())
 	}
 }
 
 func (*vaultCollection) ImportState(ctx context.Context, req resource.ImportStateRequest, res *resource.ImportStateResponse) {
-	importInto(ctx, "name", "TENANT/NAME", collectionName, req, res)
+	importInto(ctx, "name", "APPLICATION/NAME", collectionName, req, res)
 }
 
-func collectionState(tenant types.String, c api.Collection) vaultCollectionModel {
-	return vaultCollectionModel{Tenant: tenant, Name: types.StringValue(c.Name), Description: textOrNull(c.Description)}
+func collectionState(application types.String, c api.Collection) vaultCollectionModel {
+	return vaultCollectionModel{Application: application, Name: types.StringValue(c.Name), Description: textOrNull(c.Description)}
 }

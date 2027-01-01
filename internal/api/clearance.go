@@ -18,12 +18,12 @@ type Judge struct {
 }
 
 type Approval struct {
-	Person         bool     `json:"person,omitempty"`
-	OrganizationID string   `json:"organization_id,omitempty"`
-	Role           string   `json:"role,omitempty"`
-	Show           []string `json:"show,omitempty"`
-	Passkey        bool     `json:"passkey,omitempty"`
-	ExpiresIn      int64    `json:"expires_in,omitempty"`
+	Person    bool     `json:"person,omitempty"`
+	TenantID  string   `json:"tenant_id,omitempty"`
+	Role      string   `json:"role,omitempty"`
+	Show      []string `json:"show,omitempty"`
+	Passkey   bool     `json:"passkey,omitempty"`
+	ExpiresIn int64    `json:"expires_in,omitempty"`
 }
 
 type ClearanceRule struct {
@@ -42,7 +42,7 @@ type Clearance struct {
 	Rules []ClearanceRule `json:"rules"`
 }
 
-type ApplicationRule struct {
+type ClientRule struct {
 	Name         string   `json:"name"`
 	ResourceType string   `json:"resource_type"`
 	Actions      []string `json:"actions,omitempty"`
@@ -50,30 +50,30 @@ type ApplicationRule struct {
 	Approval     Approval `json:"approval"`
 }
 
-type applicationRules struct {
-	Rules []ApplicationRule `json:"rules"`
+type clientRules struct {
+	Rules []ClientRule `json:"rules"`
 }
 
-func (c *Client) Clearance(ctx context.Context, tenant, key string) (Clearance, bool, error) {
+func (c *Caller) Clearance(ctx context.Context, application, key string) (Clearance, bool, error) {
 	var out Clearance
-	err := c.inTenant(ctx, http.MethodGet, tenant, "/clearance/routes/"+url.PathEscape(key), nil, &out)
+	err := c.inApplication(ctx, http.MethodGet, application, "/clearance/routes/"+url.PathEscape(key), nil, &out)
 	return found(out, "", err, routeNotFound)
 }
 
-func (c *Client) SetClearance(ctx context.Context, tenant, key string, in Clearance) (Clearance, error) {
+func (c *Caller) SetClearance(ctx context.Context, application, key string, in Clearance) (Clearance, error) {
 	var out Clearance
-	err := c.inTenant(ctx, http.MethodPut, tenant, "/clearance/routes/"+url.PathEscape(key), in, &out)
+	err := c.inApplication(ctx, http.MethodPut, application, "/clearance/routes/"+url.PathEscape(key), in, &out)
 	return out, err
 }
 
-func (c *Client) ApplicationRules(ctx context.Context, tenant string) ([]ApplicationRule, error) {
-	var out applicationRules
-	err := c.inTenant(ctx, http.MethodGet, tenant, "/clearance/applications", nil, &out)
+func (c *Caller) ClientRules(ctx context.Context, application string) ([]ClientRule, error) {
+	var out clientRules
+	err := c.inApplication(ctx, http.MethodGet, application, "/clearance/clients", nil, &out)
 	return out.Rules, err
 }
 
-func (c *Client) SetApplicationRules(ctx context.Context, tenant string, in []ApplicationRule) ([]ApplicationRule, error) {
-	var out applicationRules
-	err := c.inTenant(ctx, http.MethodPut, tenant, "/clearance/applications", applicationRules{in}, &out)
+func (c *Caller) SetClientRules(ctx context.Context, application string, in []ClientRule) ([]ClientRule, error) {
+	var out clientRules
+	err := c.inApplication(ctx, http.MethodPut, application, "/clearance/clients", clientRules{in}, &out)
 	return out.Rules, err
 }

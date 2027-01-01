@@ -12,9 +12,9 @@ An agent that may use a route of Relay, and what it may do there. If the route h
 
 ```hcl
 resource "authzero_relay_client" "assistant" {
-  tenant      = "production"
+  application = "production"
   route       = authzero_relay_route.tracker.id
-  client_id   = authzero_application.website.client_id
+  client_id   = authzero_client.website.client_id
   permissions = ["read", "write"]
   depends_on  = [authzero_clearance_rules.tracker]
 }
@@ -22,10 +22,10 @@ resource "authzero_relay_client" "assistant" {
 
 ## Required
 
-- `client_id` (text) The client ID of the application. A change takes the route away from the old application.
+- `application` (text) The name of the application, the first part of its built-in address.
+- `client_id` (text) The client ID of the client. A change takes the route away from the old client.
 - `permissions` (set of text) The names of the permissions of the route that it has.
 - `route` (text) The route: use the `id` of `authzero_relay_route`. A change takes the old route away from the agent.
-- `tenant` (text) The name of the tenant, the first part of its built-in address.
 
 ## Optional
 
@@ -36,5 +36,5 @@ resource "authzero_relay_client" "assistant" {
 Something that exists already is never taken over silently. Import it first:
 
 ```bash
-terraform import authzero_relay_client.NAME TENANT/ROUTE/CLIENT_ID
+terraform import authzero_relay_client.NAME APPLICATION/ROUTE/CLIENT_ID
 ```

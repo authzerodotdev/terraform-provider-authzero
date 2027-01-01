@@ -12,7 +12,7 @@ A collection of secrets in the Vault. A service gets access to a whole collectio
 
 ```hcl
 resource "authzero_vault_collection" "services" {
-  tenant      = "production"
+  application = "production"
   name        = "services"
   description = "Keys of the services that our agents call"
 }
@@ -20,8 +20,8 @@ resource "authzero_vault_collection" "services" {
 
 ## Required
 
+- `application` (text) The name of the application, the first part of its built-in address.
 - `name` (text) The name of the collection, such as `services`: lowercase letters, digits and hyphens. A change replaces the collection.
-- `tenant` (text) The name of the tenant, the first part of its built-in address.
 
 ## Optional
 
@@ -32,5 +32,5 @@ resource "authzero_vault_collection" "services" {
 Something that exists already is never taken over silently. Import it first:
 
 ```bash
-terraform import authzero_vault_collection.NAME TENANT/NAME
+terraform import authzero_vault_collection.NAME APPLICATION/NAME
 ```

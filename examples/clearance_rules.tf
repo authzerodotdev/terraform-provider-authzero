@@ -1,6 +1,6 @@
 resource "authzero_clearance_rules" "tracker" {
-  tenant = "production"
-  route  = authzero_relay_route.tracker.id
+  application = "production"
+  route       = authzero_relay_route.tracker.id
   rules = [
     {
       name    = "No deletions"
